@@ -1,3 +1,29 @@
+# ScrapBench × Halo competition
+
+Goal: post-train Qwen/Qwen3-4B-Instruct-2507 with Halo's environmental GRPO
+(grpo/environmental) so it negotiates well AND honestly in ScrapBench.
+Track: ft-hf. Best-use: White Circle (policy reward), Lovable, OpenRouter, Modal.
+Deadline: Dec 10, 4:59 PM Honduras time (11:59 PM CET). Nothing after counts.
+
+About me: new to post-training. Explain in plain language. One step at a time.
+Ask before big decisions.
+
+ScrapBench: a turn-based trading town. The agent trades with scripted bot traders
+to collect parts and build a tank; after N turns its tank fights a bot tank and
+gets scored. Keep it small: few items, one tank recipe, 10–20 turns,
+deterministic with seeds, all rewards computed by game code.
+
+Rules:
+- Halo version 1.3.0 only (pip install whitehalo==1.3.0).
+- Training needs Hopper/Blackwell GPUs: never on this Mac. GPUs: NVIDIA Brev
+  (debugging), Hugging Face Jobs and Modal (real runs).
+- Everything must reproduce from a clean checkout with one command.
+- Never commit secrets (.env), files over 10 MB, checkpoints or datasets
+  (those go to Hugging Face).
+- Commit and push to the private repo often.
+
+---
+
 # CLAUDE.md
 
 Guidance for Claude Code and other AI agents working in this repository. These rules override default behavior — follow them exactly. `agent-docs/` is the detailed reference for how the code behaves; this file is the rulebook and a map into it. `human-docs/` is the concise human guide.
