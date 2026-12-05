@@ -58,8 +58,9 @@ def test_a_move_after_the_battle_is_refused(client):
     assert response.status_code == 409
 
 
-def test_an_unknown_game_is_a_404(client):
-    assert client.post("/api/games/nope/moves", json={"move": {"action": "wait"}}).status_code == 404
+def test_a_game_the_server_no_longer_holds_is_a_404_that_points_to_replay(client):
+    response = client.post("/api/games/nope/moves", json={"move": {"action": "wait"}})
+    assert response.status_code == 404 and "Replay" in response.get_json()["error"]
 
 
 def test_a_saved_game_is_listed_and_replays_step_by_step(client):

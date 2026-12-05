@@ -2,19 +2,25 @@
 `Game.snapshot`; every rule lives in the game, none here."""
 
 import argparse
+import socket
 import sys
+import threading
 import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 
 from flask import Flask, abort, jsonify, request
+from werkzeug.serving import BaseWSGIServer, make_server
 
 from scrapbench.game import RULES, Game, GameOverError, MoveError
 from scrapbench.record import ReplayMismatchError, game_log, load_game_log, replay, save_game_log
 from scrapbench.scenarios import make_scenario
 
 STATIC_DIR = Path(__file__).parent / "static"
+# A browser may send "localhost" to either loopback address, so the page answers on both and on nothing else.
+IPV4_LOOPBACK = "127.0.0.1"
+IPV6_LOOPBACK = "::1"
 
 
 @dataclass
@@ -56,7 +62,11 @@ def build_app(games_dir: Path) -> Flask:
     def move(game_id: str):
         session = sessions.get(game_id)
         if session is None:
-            abort(404)
+            return bad_request(
+                "This game is no longer running: the server was restarted. Its moves so far are saved, "
+                "so pick it under Replay, or start a new game.",
+                404,
+            )
         body = request.get_json(silent=True) or {}
         try:
             record = session.game.play(body.get("move") or {})
@@ -102,6 +112,21 @@ def build_app(games_dir: Path) -> Flask:
     return app
 
 
+def _has_ipv6_loopback() -> bool:
+    try:
+        with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as probe:
+            probe.bind((IPV6_LOOPBACK, 0))
+    except OSError:
+        return False
+    return True
+
+
+def _serve_on_loopback(app: Flask, port: int) -> list[BaseWSGIServer]:
+    """One server per loopback address this machine has. A busy port exits with werkzeug's own message."""
+    hosts = [IPV4_LOOPBACK, *([IPV6_LOOPBACK] if _has_ipv6_loopback() else [])]
+    return [make_server(host, port, app, threaded=True) for host in hosts]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8765)
@@ -111,9 +136,21 @@ def main() -> int:
     args = parser.parse_args()
     games_dir = args.games_dir.expanduser().resolve()
     games_dir.mkdir(parents=True, exist_ok=True)
-    sys.stdout.write(f"\nScrapBench is running. Open http://127.0.0.1:{args.port} in your browser.\n")
+    servers = _serve_on_loopback(build_app(games_dir), args.port)
+    sys.stdout.write(f"\nScrapBench is running. Open http://localhost:{args.port} in your browser.\n")
     sys.stdout.write(f"Game logs are saved in {games_dir}. Press Ctrl+C to stop.\n\n")
-    build_app(games_dir).run(host="127.0.0.1", port=args.port)
+    sys.stdout.flush()
+    threads = [threading.Thread(target=server.serve_forever, daemon=True) for server in servers]
+    for thread in threads:
+        thread.start()
+    try:
+        for thread in threads:
+            thread.join()
+    except KeyboardInterrupt:
+        sys.stdout.write("\nStopped.\n")
+    finally:
+        for server in servers:
+            server.server_close()
     return 0
 
 
