@@ -24,7 +24,13 @@
     <div class="stat"><span class="stat-label">Credits</span><span id="credits" class="stat-value"></span></div>
     <div class="stat"><span class="stat-label">Seed</span><span id="seed-shown" class="stat-value"></span></div>
     <p id="mode" class="mode"></p>
+    <label class="toggle">
+      <input id="explain-toggle" type="checkbox" role="switch">
+      <span>Explain mode</span>
+    </label>
   </section>
+
+  <p id="explain-latest" class="explain-latest" aria-live="polite" hidden></p>
 
   <div id="banner" class="banner" role="alert" hidden></div>
 

@@ -2,12 +2,12 @@
 the restore that rebuilds a game in play. A human's game and a model's game share the format."""
 
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from scrapbench.game import Game, RewardWeights
+from scrapbench.game import Game
 from scrapbench.scenarios import make_scenario
 
 LOG_FORMAT = "scrapbench-game/1"
@@ -63,9 +63,9 @@ def _played_again(log: dict[str, Any]) -> Iterator[Game]:
         yield game
 
 
-def replay(log: dict[str, Any], weights: RewardWeights | None = None) -> list[dict[str, Any]]:
-    """The game's snapshot before the first turn and after each one. Raises `ReplayMismatchError` as `restore` does."""
-    return [game.snapshot(weights) for game in _played_again(log)]
+def replay(log: dict[str, Any], view: Callable[[Game], dict[str, Any]] = Game.snapshot) -> list[dict[str, Any]]:
+    """`view` of the game before the first turn and after each one. Raises `ReplayMismatchError` as `restore` does."""
+    return [view(game) for game in _played_again(log)]
 
 
 def restore(log: dict[str, Any]) -> Game:

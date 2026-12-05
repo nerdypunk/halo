@@ -7,13 +7,15 @@ import socket
 import sys
 import threading
 import uuid
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from flask import Flask, abort, jsonify, request
 from werkzeug.serving import BaseWSGIServer, make_server
 
+from scrapbench.explain import explain_history
 from scrapbench.game import RULES, Game, GameOverError, MoveError
 from scrapbench.record import ReplayMismatchError, game_log, load_game_log, replay, restore, save_game_log
 from scrapbench.scenarios import make_scenario
@@ -30,6 +32,14 @@ class _Session:
     id: str
     game: Game
     started: datetime = field(default_factory=lambda: datetime.now().astimezone())
+
+
+def _view(game: Game) -> dict[str, Any]:
+    """The game's snapshot with each turn's explain-mode line beside it."""
+    snapshot = game.snapshot()
+    for turn, line in zip(snapshot["history"], explain_history(game), strict=True):
+        turn["explanation"] = line
+    return snapshot
 
 
 def build_app(games_dir: Path) -> Flask:
@@ -68,7 +78,7 @@ def build_app(games_dir: Path) -> Flask:
         game_id = uuid.uuid4().hex[:12]
         sessions[game_id] = _Session(game_id, Game(make_scenario(seed)))
         log_file = save(sessions[game_id])
-        return jsonify({"id": game_id, "state": sessions[game_id].game.snapshot(), "log_file": log_file})
+        return jsonify({"id": game_id, "state": _view(sessions[game_id].game), "log_file": log_file})
 
     @app.post("/api/games/<game_id>/moves")
     def move(game_id: str):
@@ -80,13 +90,14 @@ def build_app(games_dir: Path) -> Flask:
             return bad_request("There is no saved game with this id. Start a new game.", 404)
         body = request.get_json(silent=True) or {}
         try:
-            record = session.game.play(body.get("move") or {})
+            session.game.play(body.get("move") or {})
         except MoveError as error:
             return bad_request(f"That move is not valid: {error}.")
         except GameOverError:
             return bad_request("The game is over. Start a new one.", 409)
         log_file = save(session)
-        return jsonify({"state": session.game.snapshot(), "turn": asdict(record), "log_file": log_file})
+        state = _view(session.game)
+        return jsonify({"state": state, "turn": state["history"][-1], "log_file": log_file})
 
     @app.get("/api/logs")
     def logs():
@@ -115,7 +126,7 @@ def build_app(games_dir: Path) -> Flask:
             abort(404)
         log = load_game_log(games_dir / name)
         try:
-            steps = replay(log)
+            steps = replay(log, _view)
         except ReplayMismatchError as error:
             return bad_request(f"This log no longer replays: {error}.", 409)
         return jsonify({"log": {key: log[key] for key in ("seed", "player", "started")}, "steps": steps})

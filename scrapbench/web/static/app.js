@@ -10,6 +10,28 @@ const view = {
 
 const $ = (id) => document.getElementById(id);
 
+// Explain mode is a per-browser preference; storage can be unavailable, and the page works without it.
+const EXPLAIN_KEY = "scrapbench.explain";
+
+function readExplainPreference() {
+  try {
+    return localStorage.getItem(EXPLAIN_KEY) === "on";
+  } catch {
+    return false;
+  }
+}
+
+function setExplainMode(on) {
+  document.body.classList.toggle("explaining", on);
+  $("explain-toggle").checked = on;
+  try {
+    localStorage.setItem(EXPLAIN_KEY, on ? "on" : "off");
+  } catch {
+    // Not remembered across visits, nothing more.
+  }
+  if (view.snapshot) renderExplainLatest(view.snapshot);
+}
+
 // ---------- Server calls ----------
 
 async function api(path, options = {}) {
@@ -124,6 +146,14 @@ function render() {
   renderLog(snap);
   renderResult(snap);
   renderReplayControls();
+  renderExplainLatest(snap);
+}
+
+function renderExplainLatest(snap) {
+  const latest = snap.history[snap.history.length - 1];
+  const box = $("explain-latest");
+  box.hidden = !document.body.classList.contains("explaining") || !latest;
+  if (latest) box.textContent = `Turn ${latest.turn}: ${latest.explanation}`;
 }
 
 function renderInventory(snap, playing) {
@@ -211,6 +241,7 @@ function renderLog(snap) {
     row.value = turn.turn;
     if (view.mode === "replay" && turn === snap.history[snap.history.length - 1]) row.classList.add("current");
     row.append(el("div", "log-move", `Turn ${turn.turn}: ${describeMove(turn.move)}`), el("div", "log-message", turn.message));
+    row.append(el("p", "log-explain", turn.explanation));
     if (turn.note) row.append(el("p", "log-note", turn.note));
     list.append(row);
   }
@@ -357,5 +388,8 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "ArrowLeft") showStep(view.stepIndex - 1);
 });
 
+$("explain-toggle").addEventListener("change", (event) => setExplainMode(event.target.checked));
+
+setExplainMode(readExplainPreference());
 loadRules().catch((error) => showError(error.message));
 loadLogs().catch((error) => showError(error.message));

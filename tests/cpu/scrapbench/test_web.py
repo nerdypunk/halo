@@ -40,6 +40,7 @@ def test_a_move_goes_through_the_game(client):
     move = {"action": "sell", "trader": "mara", "item": "a3", "price": 24, "condition": "good"}
     data = client.post(f"/api/games/{game_id}/moves", json={"move": move}).get_json()
     assert data["turn"]["message"].startswith("Mara: Deal") and data["state"]["turn"] == 2
+    assert data["turn"]["explanation"].startswith("You sold your broken armor to Mara")
 
 
 def test_a_malformed_move_is_a_400_that_uses_no_turn(client):
