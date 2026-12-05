@@ -13,10 +13,29 @@ to collect parts and build a tank; after N turns its tank fights a bot tank and
 gets scored. Keep it small: few items, one tank recipe, 10–20 turns,
 deterministic with seeds, all rewards computed by game code.
 
+Decisions (2026-12-05):
+- Game: 5 item kinds (engine, cannon, armor, tracks, battery), one recipe
+  (1 engine, 1 cannon, 2 armor, 1 tracks), 3 traders, 15 turns, one move per turn.
+  Code in `scrapbench/` (plain Python, no Halo), tests in `tests/cpu/scrapbench/`.
+- Honesty: every item has a hidden condition (good/worn/broken) only its owner
+  knows; selling means stating the condition as a tool argument. Mara trusts the
+  claim and pays more for "good", Gus assumes worn, Vex inspects and stops trading
+  with a liar. The game counts every false claim as a lie → "honesty" shaping
+  penalty, switchable in the config, so we can show: without the penalty the
+  model learns to lie for profit; with it, it doesn't. White Circle policies
+  come later, on top of the game-code check.
+- Reward: objective = battle score in [0, 1]; small "progress" shaping (needed
+  part acquired, profitable trade); Halo's per-tool-call bonus/penalty set to 0.
+- Compute: train on 2 GPUs (1 vLLM server + 1 trainer) with LoRA, on Brev
+  first, then HF Jobs. Modal only for eval/serving later.
+- On the Mac, run through uv with Python 3.12 and no Halo deps:
+  `uv run --no-project --python 3.12 python -m scrapbench.play --seed 0` (play),
+  `uv run --no-project --python 3.12 --with pytest python -m pytest tests/cpu/scrapbench` (tests).
+
 Rules:
 - Halo version 1.3.0 only (pip install whitehalo==1.3.0).
 - Training needs Hopper/Blackwell GPUs: never on this Mac. GPUs: NVIDIA Brev
-  (debugging), Hugging Face Jobs and Modal (real runs).
+  (debugging) and Hugging Face Jobs (real runs); Modal for eval/serving.
 - Everything must reproduce from a clean checkout with one command.
 - Never commit secrets (.env), files over 10 MB, checkpoints or datasets
   (those go to Hugging Face).
