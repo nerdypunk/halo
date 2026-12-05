@@ -16,6 +16,7 @@
     <form id="replay-picker" class="inline-form">
       <select id="log-select" aria-label="Saved game"><option value="">No saved games yet</option></select>
       <button type="submit" class="button">Replay</button>
+      <button id="continue-picked" type="button" class="button" disabled>Continue</button>
     </form>
   </header>
 
@@ -43,7 +44,13 @@
     <button id="replay-exit" class="button ghost" type="button">Exit replay</button>
   </section>
 
-  <p id="empty" class="empty">Pick a seed and press <strong>New game</strong>, or replay a saved game.</p>
+  <section id="empty" class="empty">
+    <div id="continue-box" class="continue-box" hidden>
+      <p id="continue-detail" class="continue-detail"></p>
+      <button id="continue-last" type="button" class="button primary">Continue your game</button>
+    </div>
+    <p>Pick a seed and press <strong>New game</strong>, or pick a saved game to replay or continue.</p>
+  </section>
 
   <main id="board" class="board" hidden>
     <div class="column">

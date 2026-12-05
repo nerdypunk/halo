@@ -44,7 +44,7 @@ def _view(game: Game) -> dict[str, Any]:
 
 def build_app(games_dir: Path) -> Flask:
     """The Flask app. Games in play live in memory and are saved to `games_dir` after every move; a game the memory
-    lost to a restart is rebuilt from its log on its next move."""
+    lost to a restart is rebuilt from its log the next time it is asked for."""
     app = Flask(__name__, static_folder=str(STATIC_DIR), static_url_path="/static")
     sessions: dict[str, _Session] = {}
 
@@ -61,6 +61,18 @@ def build_app(games_dir: Path) -> Flask:
 
     def bad_request(message: str, status: int = 400):
         return jsonify({"error": message}), status
+
+    def open_session(game_id: str):
+        """The game in play with this id, as (session, None), or (None, the refusal to send)."""
+        try:
+            session = find_session(game_id)
+        except ReplayMismatchError as error:
+            return None, bad_request(
+                f"This game cannot continue: the rules changed since it was saved ({error}).", 409
+            )
+        if session is None:
+            return None, bad_request("There is no saved game with this id. Start a new game.", 404)
+        return session, None
 
     @app.get("/")
     def index():
@@ -80,14 +92,18 @@ def build_app(games_dir: Path) -> Flask:
         log_file = save(sessions[game_id])
         return jsonify({"id": game_id, "state": _view(sessions[game_id].game), "log_file": log_file})
 
+    @app.get("/api/games/<game_id>")
+    def get_game(game_id: str):
+        session, refusal = open_session(game_id)
+        if session is None:
+            return refusal
+        return jsonify({"id": game_id, "state": _view(session.game)})
+
     @app.post("/api/games/<game_id>/moves")
     def move(game_id: str):
-        try:
-            session = find_session(game_id)
-        except ReplayMismatchError as error:
-            return bad_request(f"This game cannot continue: the rules changed since it was saved ({error}).", 409)
+        session, refusal = open_session(game_id)
         if session is None:
-            return bad_request("There is no saved game with this id. Start a new game.", 404)
+            return refusal
         body = request.get_json(silent=True) or {}
         try:
             session.game.play(body.get("move") or {})
@@ -111,6 +127,8 @@ def build_app(games_dir: Path) -> Flask:
             found.append(
                 {
                     "name": path.name,
+                    "id": log.get("id"),
+                    "done": result is not None,
                     "seed": log["seed"],
                     "player": log["player"],
                     "started": log["started"],

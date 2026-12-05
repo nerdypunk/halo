@@ -125,6 +125,12 @@ body:not(.explaining) .log-explain { display: none; }
 .replay-step { padding-inline: var(--space-3); font-variant-numeric: tabular-nums; }
 
 .empty { color: var(--color-text-muted); }
+.continue-box {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3);
+  padding: var(--space-4); margin-bottom: var(--space-4);
+  background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-md);
+}
+.continue-detail { margin: 0; color: var(--color-text); }
 
 /* Board: three columns, one on narrow screens */
 .board { display: grid; grid-template-columns: 1fr 1.3fr 1fr; gap: var(--space-4); align-items: start; }

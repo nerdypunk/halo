@@ -69,6 +69,29 @@ def test_a_game_continues_after_the_server_restarts(tmp_path):
     assert len(list(tmp_path.glob("*.json"))) == 1
 
 
+def test_a_game_reopens_after_a_restart_where_it_left_off(tmp_path):
+    first = build_app(tmp_path).test_client()
+    game_id = _start(first, seed=4)["id"]
+    first.post(f"/api/games/{game_id}/moves", json={"move": {"action": "wait"}})
+    data = build_app(tmp_path).test_client().get(f"/api/games/{game_id}").get_json()
+    assert data["id"] == game_id and data["state"]["seed"] == 4 and data["state"]["turn"] == 2
+    assert data["state"]["history"][0]["explanation"].startswith("You waited")
+
+
+@pytest.mark.parametrize("game_id", ["nope", "0123456789ab"])
+def test_reopening_a_game_with_no_saved_log_is_a_404(client, game_id):
+    assert client.get(f"/api/games/{game_id}").status_code == 404
+
+
+def test_the_saved_games_list_says_which_can_continue(client):
+    unfinished = _start(client)["id"]
+    finished = _start(client, seed=1)["id"]
+    for _ in range(15):
+        client.post(f"/api/games/{finished}/moves", json={"move": {"action": "wait"}})
+    listed = {log["id"]: log for log in client.get("/api/logs").get_json()["logs"]}
+    assert listed[unfinished]["done"] is False and listed[finished]["done"] is True
+
+
 def test_a_saved_game_whose_answers_changed_cannot_continue(tmp_path):
     first = build_app(tmp_path).test_client()
     game_id = _start(first)["id"]

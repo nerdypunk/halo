@@ -10,6 +10,25 @@ const view = {
 
 const $ = (id) => document.getElementById(id);
 
+// The game in play is remembered per browser, so a reload can continue it.
+const GAME_KEY = "scrapbench.game";
+
+function rememberGame(id) {
+  try {
+    localStorage.setItem(GAME_KEY, id);
+  } catch {
+    // A reload then offers no Continue button; saved games can still be continued from the menu.
+  }
+}
+
+function rememberedGame() {
+  try {
+    return localStorage.getItem(GAME_KEY);
+  } catch {
+    return null;
+  }
+}
+
 // Explain mode is a per-browser preference; storage can be unavailable, and the page works without it.
 const EXPLAIN_KEY = "scrapbench.explain";
 
@@ -52,15 +71,47 @@ async function loadRules() {
 
 async function loadLogs() {
   const { logs } = await api("/api/logs");
+  view.logs = logs;
   const select = $("log-select");
   select.replaceChildren();
-  if (logs.length === 0) {
-    select.append(new Option("No saved games yet", ""));
-    return;
-  }
+  if (logs.length === 0) select.append(new Option("No saved games yet", ""));
   for (const log of logs) {
-    const score = log.score === null ? "unfinished" : `score ${log.score.toFixed(2)}`;
+    const score = log.done ? `score ${log.score.toFixed(2)}` : `unfinished, turn ${log.turns + 1}`;
     select.append(new Option(`${log.started.replace("T", " ").slice(0, 16)} · seed ${log.seed} · ${log.player} · ${score}`, log.name));
+  }
+  updateContinuePicked();
+}
+
+function pickedLog() {
+  return (view.logs || []).find((log) => log.name === $("log-select").value);
+}
+
+function updateContinuePicked() {
+  const log = pickedLog();
+  $("continue-picked").disabled = !log || log.done || !log.id;
+}
+
+async function continueGame(id) {
+  const data = await api(`/api/games/${encodeURIComponent(id)}`);
+  view.mode = "play";
+  view.gameId = data.id;
+  view.snapshot = data.state;
+  rememberGame(data.id);
+  clearError();
+  render();
+}
+
+async function offerContinue() {
+  const id = rememberedGame();
+  $("continue-box").hidden = true;
+  if (!id) return;
+  try {
+    const { state } = await api(`/api/games/${encodeURIComponent(id)}`);
+    if (state.done) return;
+    $("continue-detail").textContent = `You have a game in progress: seed ${state.seed}, turn ${state.turn} of ${state.max_turns}, ${state.credits} credits.`;
+    $("continue-box").hidden = false;
+  } catch {
+    // Its log is gone or no longer replays: nothing to continue.
   }
 }
 
@@ -69,6 +120,7 @@ async function startGame(seed) {
   view.mode = "play";
   view.gameId = data.id;
   view.snapshot = data.state;
+  rememberGame(data.id);
   clearError();
   render();
   loadLogs();
@@ -378,8 +430,18 @@ $("replay-last").addEventListener("click", () => showStep(view.steps.length - 1)
 $("replay-exit").addEventListener("click", () => {
   view.mode = "idle";
   document.body.classList.remove("replaying");
-  $("board").hidden = $("status").hidden = $("replay-controls").hidden = true;
+  $("board").hidden = $("status").hidden = $("replay-controls").hidden = $("explain-latest").hidden = true;
   $("empty").hidden = false;
+  offerContinue();
+});
+
+$("log-select").addEventListener("change", updateContinuePicked);
+$("continue-picked").addEventListener("click", () => {
+  const log = pickedLog();
+  if (log && log.id) continueGame(log.id).catch((error) => showError(error.message));
+});
+$("continue-last").addEventListener("click", () => {
+  continueGame(rememberedGame()).catch((error) => showError(error.message));
 });
 
 document.addEventListener("keydown", (event) => {
@@ -393,3 +455,4 @@ $("explain-toggle").addEventListener("change", (event) => setExplainMode(event.t
 setExplainMode(readExplainPreference());
 loadRules().catch((error) => showError(error.message));
 loadLogs().catch((error) => showError(error.message));
+offerContinue();
