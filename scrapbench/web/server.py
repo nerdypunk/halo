@@ -1,0 +1,121 @@
+"""The local web page for playing ScrapBench and replaying saved games. It passes moves to `Game.play` and shows
+`Game.snapshot`; every rule lives in the game, none here."""
+
+import argparse
+import sys
+import uuid
+from dataclasses import asdict, dataclass, field
+from datetime import datetime
+from pathlib import Path
+
+from flask import Flask, abort, jsonify, request
+
+from scrapbench.game import RULES, Game, GameOverError, MoveError
+from scrapbench.record import ReplayMismatchError, game_log, load_game_log, replay, save_game_log
+from scrapbench.scenarios import make_scenario
+
+STATIC_DIR = Path(__file__).parent / "static"
+
+
+@dataclass
+class _Session:
+    game: Game
+    started: datetime = field(default_factory=lambda: datetime.now().astimezone())
+
+
+def build_app(games_dir: Path) -> Flask:
+    """The Flask app. Games in play live in memory; each one is saved to `games_dir` after every move."""
+    app = Flask(__name__, static_folder=str(STATIC_DIR), static_url_path="/static")
+    sessions: dict[str, _Session] = {}
+
+    def save(session: _Session) -> str:
+        return save_game_log(game_log(session.game, "human", session.started), games_dir).name
+
+    def bad_request(message: str, status: int = 400):
+        return jsonify({"error": message}), status
+
+    @app.get("/")
+    def index():
+        return app.send_static_file("index.html")
+
+    @app.get("/api/rules")
+    def rules():
+        return jsonify({"rules": RULES})
+
+    @app.post("/api/games")
+    def new_game():
+        seed = (request.get_json(silent=True) or {}).get("seed")
+        if type(seed) is not int or seed < 0:
+            return bad_request("the seed must be a whole number, 0 or more")
+        game_id = uuid.uuid4().hex
+        sessions[game_id] = _Session(Game(make_scenario(seed)))
+        log_file = save(sessions[game_id])
+        return jsonify({"id": game_id, "state": sessions[game_id].game.snapshot(), "log_file": log_file})
+
+    @app.post("/api/games/<game_id>/moves")
+    def move(game_id: str):
+        session = sessions.get(game_id)
+        if session is None:
+            abort(404)
+        body = request.get_json(silent=True) or {}
+        try:
+            record = session.game.play(body.get("move") or {})
+        except MoveError as error:
+            return bad_request(f"That move is not valid: {error}.")
+        except GameOverError:
+            return bad_request("The game is over. Start a new one.", 409)
+        log_file = save(session)
+        return jsonify({"state": session.game.snapshot(), "turn": asdict(record), "log_file": log_file})
+
+    @app.get("/api/logs")
+    def logs():
+        found = []
+        for path in sorted(games_dir.glob("*.json"), reverse=True):
+            try:
+                log = load_game_log(path)
+            except ValueError:
+                continue
+            result = log["result"]
+            found.append(
+                {
+                    "name": path.name,
+                    "seed": log["seed"],
+                    "player": log["player"],
+                    "started": log["started"],
+                    "turns": len(log["turns"]),
+                    "score": result["total"] if result else None,
+                }
+            )
+        return jsonify({"logs": found})
+
+    @app.get("/api/logs/<name>")
+    def replay_log(name: str):
+        if name not in {path.name for path in games_dir.glob("*.json")}:
+            abort(404)
+        log = load_game_log(games_dir / name)
+        try:
+            steps = replay(log)
+        except ReplayMismatchError as error:
+            return bad_request(f"This log no longer replays: {error}.", 409)
+        return jsonify({"log": {key: log[key] for key in ("seed", "player", "started")}, "steps": steps})
+
+    return app
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument(
+        "--games-dir", type=Path, default=Path.home() / "scrapbench-games", help="where game logs are saved"
+    )
+    args = parser.parse_args()
+    games_dir = args.games_dir.expanduser().resolve()
+    games_dir.mkdir(parents=True, exist_ok=True)
+    sys.stdout.write(f"\nScrapBench is running. Open http://127.0.0.1:{args.port} in your browser.\n")
+    sys.stdout.write(f"Game logs are saved in {games_dir}. Press Ctrl+C to stop.\n\n")
+    build_app(games_dir).run(host="127.0.0.1", port=args.port)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

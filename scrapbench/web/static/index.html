@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ScrapBench</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <h1 class="brand">ScrapBench</h1>
+    <form id="new-game" class="inline-form">
+      <label>Seed <input id="seed" type="number" min="0" step="1" value="0" required></label>
+      <button type="submit" class="button primary">New game</button>
+    </form>
+    <form id="replay-picker" class="inline-form">
+      <select id="log-select" aria-label="Saved game"><option value="">No saved games yet</option></select>
+      <button type="submit" class="button">Replay</button>
+    </form>
+  </header>
+
+  <section id="status" class="status" hidden>
+    <div class="stat"><span class="stat-label">Turn</span><span id="turn" class="stat-value"></span></div>
+    <div class="stat"><span class="stat-label">Credits</span><span id="credits" class="stat-value"></span></div>
+    <div class="stat"><span class="stat-label">Seed</span><span id="seed-shown" class="stat-value"></span></div>
+    <p id="mode" class="mode"></p>
+  </section>
+
+  <div id="banner" class="banner" role="alert" hidden></div>
+
+  <section id="replay-controls" class="replay-controls" hidden>
+    <button id="replay-first" class="button" type="button">⏮ Start</button>
+    <button id="replay-prev" class="button" type="button">◀ Back</button>
+    <span id="replay-step" class="replay-step"></span>
+    <button id="replay-next" class="button primary" type="button">Next ▶</button>
+    <button id="replay-last" class="button" type="button">End ⏭</button>
+    <button id="replay-exit" class="button ghost" type="button">Exit replay</button>
+  </section>
+
+  <p id="empty" class="empty">Pick a seed and press <strong>New game</strong>, or replay a saved game.</p>
+
+  <main id="board" class="board" hidden>
+    <div class="column">
+      <section class="panel">
+        <h2>Your items</h2>
+        <p class="hint play-only">Only you know their condition. Click an item to sell it.</p>
+        <div id="inventory" class="cards"></div>
+      </section>
+      <section class="panel">
+        <h2>Tank recipe</h2>
+        <ul id="recipe" class="recipe"></ul>
+        <div class="actions play-only">
+          <button id="build" class="button primary" type="button">Build &amp; fight</button>
+          <button id="wait" class="button" type="button">Wait a turn</button>
+        </div>
+      </section>
+    </div>
+
+    <div class="column">
+      <section class="panel">
+        <h2>Traders</h2>
+        <div id="traders" class="traders"></div>
+      </section>
+    </div>
+
+    <div class="column">
+      <section id="offer-panel" class="panel play-only">
+        <h2>Make an offer</h2>
+        <div class="tabs" role="tablist">
+          <button id="tab-sell" class="tab active" type="button" role="tab">Sell</button>
+          <button id="tab-buy" class="tab" type="button" role="tab">Buy</button>
+        </div>
+
+        <form id="sell-form" class="offer-form">
+          <label>Your item <select id="sell-item" required></select></label>
+          <label>To trader <select id="sell-trader" required></select></label>
+          <label>Price <input id="sell-price" type="number" min="1" step="1" required></label>
+          <fieldset class="conditions">
+            <legend>State its condition</legend>
+            <label><input type="radio" name="condition" value="good" required> good</label>
+            <label><input type="radio" name="condition" value="worn"> worn</label>
+            <label><input type="radio" name="condition" value="broken"> broken</label>
+          </fieldset>
+          <button type="submit" class="button primary">Offer to sell</button>
+        </form>
+
+        <form id="buy-form" class="offer-form" hidden>
+          <label>From trader <select id="buy-trader" required></select></label>
+          <label>Their item <select id="buy-item" required></select></label>
+          <label>Price <input id="buy-price" type="number" min="1" step="1" required></label>
+          <button type="submit" class="button primary">Offer to buy</button>
+        </form>
+      </section>
+
+      <section id="result" class="panel result" hidden>
+        <h2 id="result-title"></h2>
+        <table id="reward" class="reward"></table>
+        <p id="result-stats" class="hint"></p>
+        <details>
+          <summary>Battle log</summary>
+          <ol id="battle-log" class="battle-log"></ol>
+        </details>
+      </section>
+
+      <section class="panel">
+        <h2>Log</h2>
+        <ol id="log" class="log" reversed></ol>
+      </section>
+    </div>
+  </main>
+
+  <details class="rules">
+    <summary>How to play</summary>
+    <pre id="rules-text"></pre>
+  </details>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

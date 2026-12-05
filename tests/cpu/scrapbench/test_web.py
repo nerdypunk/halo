@@ -1,0 +1,79 @@
+"""The ScrapBench web server: it starts games, passes moves to the game, saves a log per game and replays it."""
+
+import pytest
+
+flask = pytest.importorskip("flask")
+
+from scrapbench.web.server import build_app  # noqa: E402
+
+
+@pytest.fixture
+def client(tmp_path):
+    return build_app(tmp_path).test_client()
+
+
+def _start(client, seed=0):
+    response = client.post("/api/games", json={"seed": seed})
+    assert response.status_code == 200
+    return response.get_json()
+
+
+def test_the_page_and_the_rules_are_served(client):
+    assert b"ScrapBench" in client.get("/").data
+    assert "tank needs" in client.get("/api/rules").get_json()["rules"]
+
+
+def test_a_new_game_starts_from_the_chosen_seed_and_is_saved(client, tmp_path):
+    data = _start(client, seed=3)
+    assert data["state"]["seed"] == 3 and data["state"]["turn"] == 1
+    assert (tmp_path / data["log_file"]).exists()
+
+
+@pytest.mark.parametrize("seed", [None, -1, "4", 1.5])
+def test_a_bad_seed_is_refused(client, seed):
+    response = client.post("/api/games", json={"seed": seed})
+    assert response.status_code == 400 and "seed" in response.get_json()["error"]
+
+
+def test_a_move_goes_through_the_game(client):
+    game_id = _start(client)["id"]
+    move = {"action": "sell", "trader": "mara", "item": "a3", "price": 24, "condition": "good"}
+    data = client.post(f"/api/games/{game_id}/moves", json={"move": move}).get_json()
+    assert data["turn"]["message"].startswith("Mara: Deal") and data["state"]["turn"] == 2
+
+
+def test_a_malformed_move_is_a_400_that_uses_no_turn(client):
+    game_id = _start(client)["id"]
+    response = client.post(f"/api/games/{game_id}/moves", json={"move": {"action": "buy", "trader": "mara"}})
+    assert response.status_code == 400 and "not valid" in response.get_json()["error"]
+    wait = client.post(f"/api/games/{game_id}/moves", json={"move": {"action": "wait"}}).get_json()
+    assert wait["turn"]["turn"] == 1
+
+
+def test_a_move_after_the_battle_is_refused(client):
+    game_id = _start(client)["id"]
+    for _ in range(15):
+        client.post(f"/api/games/{game_id}/moves", json={"move": {"action": "wait"}})
+    response = client.post(f"/api/games/{game_id}/moves", json={"move": {"action": "wait"}})
+    assert response.status_code == 409
+
+
+def test_an_unknown_game_is_a_404(client):
+    assert client.post("/api/games/nope/moves", json={"move": {"action": "wait"}}).status_code == 404
+
+
+def test_a_saved_game_is_listed_and_replays_step_by_step(client):
+    game_id = _start(client)["id"]
+    client.post(f"/api/games/{game_id}/moves", json={"move": {"action": "wait"}})
+    (listed,) = client.get("/api/logs").get_json()["logs"]
+    assert listed["turns"] == 1 and listed["score"] is None
+    steps = client.get(f"/api/logs/{listed['name']}").get_json()["steps"]
+    assert [step["turns_used"] for step in steps] == [0, 1]
+
+
+def test_only_listed_log_files_can_be_read(client):
+    assert client.get("/api/logs/..%2F..%2Fetc%2Fpasswd").status_code == 404
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))

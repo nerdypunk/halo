@@ -3,7 +3,7 @@
 import argparse
 import sys
 
-from scrapbench.game import RULES, Game, RewardWeights
+from scrapbench.game import RULES, Game, MoveError, RewardWeights
 from scrapbench.scenarios import make_scenario
 
 HELP = "Moves: buy <trader> <item> <price> | sell <trader> <item> <price> <condition> | build | wait | quit"
@@ -14,17 +14,15 @@ def _say(text: str = "") -> None:
     sys.stdout.flush()
 
 
-def _move(game: Game, words: list[str]) -> str | None:
-    """Run one typed move and return the game's answer, or None when the line is not a move (no turn is used)."""
+def _parse(words: list[str]) -> dict[str, object] | None:
+    """The move a typed line spells in the shared move format, or None when it spells none (no turn is used)."""
     match words:
         case ["buy", trader, item, price] if price.isdigit():
-            return game.buy(trader, item, int(price))
+            return {"action": "buy", "trader": trader, "item": item, "price": int(price)}
         case ["sell", trader, item, price, condition] if price.isdigit():
-            return game.sell(trader, item, int(price), condition)
-        case ["build"]:
-            return game.build()
-        case ["wait"]:
-            return game.wait()
+            return {"action": "sell", "trader": trader, "item": item, "price": int(price), "condition": condition}
+        case ["build"] | ["wait"]:
+            return {"action": words[0]}
     return None
 
 
@@ -44,8 +42,14 @@ def main() -> int:
             return 1
         if line in {"quit", "exit"}:
             return 0
-        answer = _move(game, line.split())
-        _say(HELP if answer is None else answer)
+        move = _parse(line.split())
+        if move is None:
+            _say(HELP)
+            continue
+        try:
+            _say(game.play(move).message)
+        except MoveError as error:
+            _say(f"{error}\n{HELP}")
 
     result = game.result()
     _say()
