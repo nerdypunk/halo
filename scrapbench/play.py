@@ -6,7 +6,9 @@ import sys
 from scrapbench.game import RULES, Game, MoveError, RewardWeights
 from scrapbench.scenarios import make_scenario
 
-HELP = "Moves: buy <trader> <item> <price> | sell <trader> <item> <price> <condition> | build | wait | quit"
+HELP = (
+    "Moves: buy <trader> <item> <price> | sell <trader> <item> <price> <condition> | build | swap <item> | wait | quit"
+)
 
 
 def _say(text: str = "") -> None:
@@ -21,6 +23,8 @@ def _parse(words: list[str]) -> dict[str, object] | None:
             return {"action": "buy", "trader": trader, "item": item, "price": int(price)}
         case ["sell", trader, item, price, condition] if price.isdigit():
             return {"action": "sell", "trader": trader, "item": item, "price": int(price), "condition": condition}
+        case ["swap", item]:
+            return {"action": "swap", "item": item}
         case ["build"] | ["wait"]:
             return {"action": words[0]}
     return None

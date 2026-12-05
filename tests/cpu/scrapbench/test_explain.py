@@ -67,17 +67,25 @@ def test_a_move_that_changes_nothing_says_so(move, start):
     assert line.startswith(start) and line.endswith("No change to your score.")
 
 
-def test_the_last_turn_explains_the_battle():
-    lines = _lines([{"action": "buy", "trader": "vex", "item": "a9", "price": 21},
-                    {"action": "buy", "trader": "gus", "item": "a11", "price": 21},
-                    {"action": "build"}])  # fmt: skip
-    assert lines[-1].startswith("You built your tank") and "No change" not in lines[-1]
-    assert "Then the battle: you won, for a battle score of" in lines[-1]
+def test_building_and_swapping_are_explained_and_the_battle_comes_on_the_last_turn():
+    moves = [
+        {"action": "buy", "trader": "vex", "item": "a9", "price": 21},
+        {"action": "build"},
+        {"action": "buy", "trader": "mara", "item": "a12", "price": 13},
+        {"action": "swap", "item": "a12"},
+    ]
+    lines = _lines(moves + [{"action": "wait"}] * 11)
+    assert lines[1].startswith("You built your tank from your best parts. It fights after turn 15")
+    assert lines[2].startswith("You bought a worn armor") and lines[2].endswith("No change to your score.")
+    assert lines[3].startswith("You put your worn armor in the tank; the broken armor it replaced went back")
+    assert "battle" not in " ".join(lines[:-1])
+    assert lines[-1].startswith("You waited")
+    assert "That was the last turn, so the battle began: you won, for a battle score of" in lines[-1]
 
 
-def test_a_game_that_runs_out_of_turns_without_a_tank_says_so():
+def test_a_game_with_no_build_says_no_tank_was_built():
     lines = _lines([{"action": "wait"}] * 15)
-    assert lines[-1].endswith("you had no tank, so you lost, for a battle score of 0.00, your main score.")
+    assert lines[-1].endswith("you never built a tank, so you lost, for a battle score of 0.00, your main score.")
 
 
 if __name__ == "__main__":

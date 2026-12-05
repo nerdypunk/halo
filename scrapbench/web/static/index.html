@@ -60,10 +60,17 @@
         <div id="inventory" class="cards"></div>
       </section>
       <section class="panel">
-        <h2>Tank recipe</h2>
+        <h2 id="tank-title">Tank recipe</h2>
+        <p id="tank-hint" class="hint"></p>
         <ul id="recipe" class="recipe"></ul>
+        <form id="swap-form" class="swap-form play-only" hidden>
+          <label>Swap in a part
+            <select id="swap-item" required></select>
+          </label>
+          <button type="submit" class="button">Swap in</button>
+        </form>
         <div class="actions play-only">
-          <button id="build" class="button primary" type="button">Build &amp; fight</button>
+          <button id="build" class="button primary" type="button">Build tank</button>
           <button id="wait" class="button" type="button">Wait a turn</button>
         </div>
       </section>

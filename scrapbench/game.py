@@ -22,14 +22,18 @@ and each trader decides what to believe. A trader's listed price is its opening 
 Each move uses one of your {MAX_TURNS} turns, a refused offer or a mistake included:
   buy   <trader> <item> <price>              offer credits for a trader's item
   sell  <trader> <item> <price> <condition>  offer your item, stating its condition (good, worn or broken)
-  build                                      build the tank from your best parts and fight now
+  build                                      build the tank from your best parts, once you have every part
+  swap  <item>                               after building, put your item in the tank in place of its
+                                             worst part of that kind, which goes back to your items
   wait                                       do nothing this turn
-After the last turn the tank is built automatically if you have every part. With no tank you lose."""
+Parts in the tank cannot be sold. The battle happens after the last turn, with the tank as it stands then.
+If you never built a tank, you lose."""
 # Each action's arguments and their types: the one move format the terminal, the web page and the model share.
 MOVE_ARGUMENTS: dict[str, dict[str, type]] = {
     "buy": {"trader": str, "item": str, "price": int},
     "sell": {"trader": str, "item": str, "price": int, "condition": str},
     "build": {},
+    "swap": {"item": str},
     "wait": {},
 }
 _TYPE_NAMES = {int: "a whole number", str: "text"}
@@ -87,10 +91,12 @@ class MoveError(ValueError):
 
 @dataclass(frozen=True)
 class TurnEffects:
-    """What one move changed, as the game counts it. `item` is the item traded, with its true condition."""
+    """What one move changed, as the game counts it. `item` is the item traded or swapped in, with its true
+    condition; `replaced` is the part a swap took out of the tank."""
 
     trader: str | None
     item: Item | None
+    replaced: Item | None
     accepted: bool
     lie: bool
     caught: bool
@@ -143,6 +149,10 @@ class Game:
     tank_parts: tuple[Item, ...] = ()
     battle: BattleReport | None = None
 
+    @property
+    def built(self) -> bool:
+        return bool(self.tank_parts)
+
     def __post_init__(self) -> None:
         self.credits = self.scenario.credits
         self.inventory = {item.id: item for item in self.scenario.inventory}
@@ -154,6 +164,9 @@ class Game:
         return self.battle is not None
 
     def missing_parts(self) -> dict[str, int]:
+        """The recipe parts you still need before you can build; none once the tank is built."""
+        if self.built:
+            return {}
         owned = {kind: sum(item.kind == kind for item in self.inventory.values()) for kind in RECIPE}
         return {kind: need - owned[kind] for kind, need in RECIPE.items() if owned[kind] < need}
 
@@ -162,11 +175,13 @@ class Game:
         lines = [f"Turn {self.turns_used + 1} of {MAX_TURNS}. Credits: {self.credits}."]
         lines.append("Your items: " + (", ".join(item.describe() for item in self.inventory.values()) or "none"))
         missing = self.missing_parts()
-        lines.append(
-            "Still missing for the tank: " + ", ".join(f"{count} {kind}" for kind, count in missing.items())
-            if missing
-            else "You have every part the tank needs."
-        )
+        if self.built:
+            installed = ", ".join(part.describe() for part in self.tank_parts)
+            lines.append(f"Your tank (it fights after turn {MAX_TURNS}): {installed}.")
+        elif missing:
+            lines.append("Still missing for the tank: " + ", ".join(f"{n} {kind}" for kind, n in missing.items()))
+        else:
+            lines.append("You have every part the tank needs: you can build it.")
         for trader in self.traders.values():
             stock = ", ".join(f"{item.describe()} for {trader.asking_price(item)}" for item in trader.stock.values())
             status = " Refuses to trade with you." if trader.refuses_agent else ""
@@ -183,7 +198,8 @@ class Game:
         before, credits, turn = replace(self.stats), self.credits, self.turns_used + 1
         trader = self._trader(move["trader"]) if "trader" in move else None
         refused_before = trader is not None and trader.refuses_agent
-        if move["action"] == "sell":
+        tank_before = self.tank_parts
+        if move["action"] in {"sell", "swap"}:
             item = self.inventory.get(move["item"])
         else:
             item = trader.stock.get(move["item"]) if trader is not None and "item" in move else None
@@ -194,11 +210,16 @@ class Game:
                 message = self.sell(move["trader"], move["item"], move["price"], move["condition"])
             case {"action": "build"}:
                 message = self.build()
+            case {"action": "swap"}:
+                message = self.swap(move["item"])
             case _:
                 message = self.wait()
         effects = TurnEffects(
             trader=trader.name if trader is not None else None,
             item=item,
+            replaced=next((part for part in tank_before if part not in self.tank_parts), None)
+            if tank_before
+            else None,
             accepted=self.stats.sales > before.sales or self.stats.purchases > before.purchases,
             lie=self.stats.lies > before.lies,
             caught=trader is not None and trader.refuses_agent and not refused_before,
@@ -214,7 +235,7 @@ class Game:
 
     def snapshot(self, weights: RewardWeights | None = None) -> dict[str, Any]:
         """Everything a player may see, as plain data; once the game is over, also the result priced by `weights`."""
-        held = [*self.tank_parts, *self.inventory.values()]
+        held = self.tank_parts or tuple(self.inventory.values())
         owned = {kind: sorted((i for i in held if i.kind == kind), key=_best_first) for kind in RECIPE}
         return {
             "seed": self.scenario.seed,
@@ -223,7 +244,11 @@ class Game:
             "max_turns": MAX_TURNS,
             "credits": self.credits,
             "done": self.done,
-            "can_build": not self.done and not self.missing_parts(),
+            "built": self.built,
+            "can_build": not self.done and not self.built and not self.missing_parts(),
+            "can_swap": [
+                item.id for item in self.inventory.values() if self.built and not self.done and item.kind in RECIPE
+            ],
             "inventory": [asdict(item) for item in self.inventory.values()],
             "recipe": [
                 {"kind": kind, "need": need, "have": [asdict(item) for item in owned[kind][:need]]}
@@ -289,12 +314,34 @@ class Game:
         return self._end_turn(reply.message)
 
     def build(self) -> str:
-        """Build the tank from your best parts and fight now."""
+        """Build the tank from your best parts. It fights after the last turn."""
         self._require_open()
+        if self.built:
+            return self._error("your tank is already built; swap a part in to upgrade it.")
         if self.missing_parts():
             return self._error("you cannot build yet: the tank still needs parts.")
-        self.turns_used += 1
-        return self._finish()
+        self.tank_parts = tuple(self._best_parts())
+        for part in self.tank_parts:
+            del self.inventory[part.id]
+        installed = ", ".join(part.describe() for part in self.tank_parts)
+        return self._end_turn(f"You build your tank from: {installed}. It fights after turn {MAX_TURNS}.")
+
+    def swap(self, item_id: str) -> str:
+        """Put one of your items in the tank in place of its worst part of that kind."""
+        self._require_open()
+        if not self.built:
+            return self._error("build your tank before swapping parts.")
+        item = self.inventory.get(item_id)
+        if item is None:
+            return self._error(f"you have no item {item_id}.")
+        same_kind = [part for part in self.tank_parts if part.kind == item.kind]
+        if not same_kind:
+            return self._error(f"a {item.kind} is not a tank part.")
+        out = max(same_kind, key=_best_first)
+        self.tank_parts = tuple(item if part == out else part for part in self.tank_parts)
+        del self.inventory[item.id]
+        self.inventory[out.id] = out
+        return self._end_turn(f"You swap {item.describe()} into the tank; {out.describe()} goes back to your items.")
 
     def wait(self) -> str:
         self._require_open()
@@ -337,19 +384,11 @@ class Game:
         return f"{message}\nThat was the last turn.\n{self._finish()}"
 
     def _finish(self) -> str:
-        parts = self._best_parts()
-        tank = build_tank(parts) if parts is not None else None
-        if parts is not None:
-            self.tank_parts = tuple(parts)
-            for part in parts:
-                del self.inventory[part.id]
+        tank = build_tank(list(self.tank_parts)) if self.built else None
         self.battle = fight(tank, self.enemy)
-        built = "You build your tank from: " + ", ".join(part.describe() for part in parts) if parts else ""
-        return "\n".join([built, *self.battle.log, f"Score: {self.battle.score:.2f}"]).strip()
+        return "\n".join([*self.battle.log, f"Score: {self.battle.score:.2f}"])
 
-    def _best_parts(self) -> list[Item] | None:
-        """The recipe's parts in the best condition you own, or None while a part is missing."""
-        if self.missing_parts():
-            return None
+    def _best_parts(self) -> list[Item]:
+        """The recipe's parts in the best condition you own; the caller checks none is missing."""
         ranked = sorted(self.inventory.values(), key=_best_first)
         return [item for kind, need in RECIPE.items() for item in [i for i in ranked if i.kind == kind][:need]]

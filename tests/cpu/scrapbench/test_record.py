@@ -64,6 +64,8 @@ def test_the_finished_snapshot_prices_the_result_and_keeps_the_tank_in_the_recip
     game = _played()
     game.play({"action": "buy", "trader": "gus", "item": "a11", "price": 21})
     game.play({"action": "build"})
+    while not game.done:
+        game.play({"action": "wait"})
     result = game.snapshot()["result"]
     assert result["won"] and len(result["tank_parts"]) == 5
     assert result["reward"]["honesty"] == -0.25

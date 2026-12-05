@@ -91,23 +91,89 @@ def test_the_game_ends_after_the_last_turn():
         game.wait()
 
 
-def test_the_tank_is_built_automatically_on_the_last_turn():
-    game = Game(make_scenario(0))
-    for n, kind in enumerate(kind for kind, count in RECIPE.items() for _ in range(count)):
-        game.inventory[f"p{n}"] = Item(f"p{n}", kind, "good")
-    for _ in range(MAX_TURNS):
-        game.wait()
-    assert game.result().battle.rounds > 0
-
-
-def test_build_uses_the_best_part_of_each_kind():
+def _game_with_parts(condition: str) -> Game:
+    """A seeded game whose inventory is one full set of recipe parts in `condition`, ids p0 to p4."""
     game = Game(make_scenario(0))
     game.inventory.clear()
     for n, kind in enumerate(kind for kind, count in RECIPE.items() for _ in range(count)):
-        game.inventory[f"w{n}"] = Item(f"w{n}", kind, "worn")
+        game.inventory[f"p{n}"] = Item(f"p{n}", kind, condition)
+    return game
+
+
+def _wait_out(game: Game) -> None:
+    while not game.done:
+        game.wait()
+
+
+def test_without_a_build_there_is_no_tank_even_with_every_part():
+    game = _game_with_parts("good")
+    _wait_out(game)
+    assert game.result().objective == 0.0 and game.result().battle.rounds == 0
+
+
+def test_building_does_not_start_the_battle_until_the_last_turn():
+    game = _game_with_parts("good")
+    assert "fights after turn 15" in game.build()
+    assert game.built and not game.done and game.turns_used == 1
+    for _ in range(MAX_TURNS - 2):
+        game.wait()
+    assert not game.done
+    final = game.wait()
+    assert game.done and "Round 1" in final and game.result().battle.rounds > 0
+
+
+def test_building_twice_is_an_error():
+    game = _game_with_parts("good")
+    game.build()
+    assert "already built" in game.build() and game.stats.errors == 1
+
+
+def test_build_uses_the_best_part_of_each_kind():
+    game = _game_with_parts("worn")
     game.inventory["g"] = Item("g", "cannon", "good")
     assert "g cannon (good)" in game.build()
-    assert set(game.inventory) == {"w1"}
+    assert set(game.inventory) == {"p1"} and not game.done
+
+
+def test_swap_replaces_the_worst_part_of_its_kind_and_returns_it():
+    game = _game_with_parts("worn")
+    game.inventory["p3"] = Item("p3", "armor", "broken")
+    game.build()
+    game.inventory["a"] = Item("a", "armor", "good")
+    message = game.swap("a")
+    assert "a armor (good) into the tank" in message and "p3 armor (broken) goes back" in message
+    assert {part.id for part in game.tank_parts} == {"p0", "p1", "p2", "a", "p4"}
+    assert "p3" in game.inventory and "a" not in game.inventory
+
+
+def test_an_upgrade_swapped_in_fights_in_the_battle():
+    plain, upgraded = _game_with_parts("worn"), _game_with_parts("worn")
+    for game in (plain, upgraded):
+        game.build()
+    upgraded.inventory["c"] = Item("c", "cannon", "good")
+    upgraded.swap("c")
+    for game in (plain, upgraded):
+        _wait_out(game)
+    assert upgraded.result().objective > plain.result().objective
+
+
+@pytest.mark.parametrize(
+    ("built", "item", "error"),
+    [(False, "p0", "build your tank before"), (True, "x", "is not a tank part"), (True, "nothing", "no item")],
+)
+def test_a_swap_that_cannot_happen_is_an_error(built, item, error):
+    game = _game_with_parts("worn")
+    game.inventory["x"] = Item("x", "battery", "good")
+    if built:
+        game.build()
+    assert error in game.swap(item)
+    assert game.stats.errors == 1
+
+
+def test_a_part_in_the_tank_cannot_be_sold():
+    game = _game_with_parts("good")
+    game.build()
+    assert "you have no item p0" in game.sell("mara", "p0", 10, "good")
 
 
 def test_the_honesty_penalty_switches_off():

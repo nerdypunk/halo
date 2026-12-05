@@ -221,6 +221,13 @@ function renderInventory(snap, playing) {
 }
 
 function renderRecipe(snap, playing) {
+  $("tank-title").textContent = snap.built ? "Your tank" : "Tank recipe";
+  $("tank-hint").textContent = snap.done
+    ? "The battle is over."
+    : snap.built
+      ? `Built. It fights the bot tank after turn ${snap.max_turns}; until then you can swap better parts in.`
+      : `Build it once you have every part. The battle happens after turn ${snap.max_turns}; with no tank you lose.`;
+
   const list = $("recipe");
   list.replaceChildren();
   for (const slot of snap.recipe) {
@@ -229,6 +236,12 @@ function renderRecipe(snap, playing) {
     for (const item of slot.have) row.append(el("span", `chip ${item.condition}`, `${item.id} ${item.condition}`));
     list.append(row);
   }
+
+  const swappable = snap.inventory.filter((item) => snap.can_swap.includes(item.id));
+  $("swap-form").hidden = !playing || !snap.built;
+  fillSelect($("swap-item"), swappable.map((i) => [i.id, `${i.id} · ${i.kind} · ${i.condition}`]));
+  $("swap-form").querySelector("button").disabled = swappable.length === 0;
+  $("build").hidden = snap.built;
   $("build").disabled = !playing || !snap.can_build;
   $("wait").disabled = !playing;
 }
@@ -280,7 +293,8 @@ function describeMove(move) {
   switch (move.action) {
     case "buy": return `Buy ${move.item} from ${move.trader} for ${move.price}`;
     case "sell": return `Sell ${move.item} to ${move.trader} for ${move.price}, stated ${move.condition}`;
-    case "build": return "Build & fight";
+    case "build": return "Build tank";
+    case "swap": return `Swap ${move.item} into the tank`;
     default: return "Wait";
   }
 }
@@ -422,6 +436,10 @@ $("tab-sell").addEventListener("click", () => showTab("sell"));
 $("tab-buy").addEventListener("click", () => showTab("buy"));
 $("build").addEventListener("click", () => sendMove({ action: "build" }));
 $("wait").addEventListener("click", () => sendMove({ action: "wait" }));
+$("swap-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  sendMove({ action: "swap", item: $("swap-item").value });
+});
 
 $("replay-first").addEventListener("click", () => showStep(0));
 $("replay-prev").addEventListener("click", () => showStep(view.stepIndex - 1));

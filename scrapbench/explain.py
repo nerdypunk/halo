@@ -1,7 +1,7 @@
 """Explain mode: one plain-language line per turn saying what happened and how it moved the score."""
 
 from scrapbench.battle import BattleReport
-from scrapbench.game import Game, RewardWeights, TurnEffects, TurnRecord
+from scrapbench.game import MAX_TURNS, Game, RewardWeights, TurnEffects, TurnRecord
 
 
 def _sale(record: TurnRecord, effects: TurnEffects) -> str:
@@ -59,7 +59,16 @@ def explain_turn(record: TurnRecord, weights: RewardWeights, battle: BattleRepor
         case "buy":
             what = _purchase(record, effects)
         case "build":
-            what = "You built your tank from your best parts."
+            what = (
+                f"You built your tank from your best parts. It fights after turn {MAX_TURNS}; "
+                "until then you can swap better parts in."
+            )
+        case "swap":
+            assert effects.item is not None and effects.replaced is not None
+            what = (
+                f"You put your {effects.item.condition} {effects.item.kind} in the tank; the "
+                f"{effects.replaced.condition} {effects.replaced.kind} it replaced went back to your items."
+            )
         case _:
             what = "You waited; the turn is used."
     changes = _score_changes(effects, weights)
@@ -69,8 +78,8 @@ def explain_turn(record: TurnRecord, weights: RewardWeights, battle: BattleRepor
     elif not effects.ended_game:
         line += " No change to your score."
     if effects.ended_game and battle is not None:
-        outcome = "won" if battle.won else ("lost" if battle.rounds else "had no tank, so you lost")
-        line += f" Then the battle: you {outcome}, for a battle score of {battle.score:.2f}, your main score."
+        outcome = "won" if battle.won else ("lost" if battle.rounds else "never built a tank, so you lost")
+        line += f" That was the last turn, so the battle began: you {outcome}, for a battle score of {battle.score:.2f}, your main score."
     return line
 
 
