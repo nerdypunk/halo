@@ -58,9 +58,30 @@ def test_a_move_after_the_battle_is_refused(client):
     assert response.status_code == 409
 
 
-def test_a_game_the_server_no_longer_holds_is_a_404_that_points_to_replay(client):
-    response = client.post("/api/games/nope/moves", json={"move": {"action": "wait"}})
-    assert response.status_code == 404 and "Replay" in response.get_json()["error"]
+def test_a_game_continues_after_the_server_restarts(tmp_path):
+    first = build_app(tmp_path).test_client()
+    game_id = _start(first)["id"]
+    first.post(f"/api/games/{game_id}/moves", json={"move": {"action": "wait"}})
+    restarted = build_app(tmp_path).test_client()
+    data = restarted.post(f"/api/games/{game_id}/moves", json={"move": {"action": "wait"}}).get_json()
+    assert data["turn"]["turn"] == 2 and data["state"]["turns_used"] == 2
+    assert len(list(tmp_path.glob("*.json"))) == 1
+
+
+def test_a_saved_game_whose_answers_changed_cannot_continue(tmp_path):
+    first = build_app(tmp_path).test_client()
+    game_id = _start(first)["id"]
+    first.post(f"/api/games/{game_id}/moves", json={"move": {"action": "wait"}})
+    (path,) = tmp_path.glob("*.json")
+    path.write_text(path.read_text().replace("You wait.", "Something else."))
+    response = build_app(tmp_path).test_client().post(f"/api/games/{game_id}/moves", json={"move": {"action": "wait"}})
+    assert response.status_code == 409 and "rules changed" in response.get_json()["error"]
+
+
+@pytest.mark.parametrize("game_id", ["nope", "0123456789ab", "*"])
+def test_a_game_with_no_saved_log_is_a_404(client, game_id):
+    response = client.post(f"/api/games/{game_id}/moves", json={"move": {"action": "wait"}})
+    assert response.status_code == 404 and "no saved game" in response.get_json()["error"]
 
 
 def test_a_saved_game_is_listed_and_replays_step_by_step(client):

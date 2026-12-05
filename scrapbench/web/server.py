@@ -2,6 +2,7 @@
 `Game.snapshot`; every rule lives in the game, none here."""
 
 import argparse
+import re
 import socket
 import sys
 import threading
@@ -14,28 +15,39 @@ from flask import Flask, abort, jsonify, request
 from werkzeug.serving import BaseWSGIServer, make_server
 
 from scrapbench.game import RULES, Game, GameOverError, MoveError
-from scrapbench.record import ReplayMismatchError, game_log, load_game_log, replay, save_game_log
+from scrapbench.record import ReplayMismatchError, game_log, load_game_log, replay, restore, save_game_log
 from scrapbench.scenarios import make_scenario
 
 STATIC_DIR = Path(__file__).parent / "static"
 # A browser may send "localhost" to either loopback address, so the page answers on both and on nothing else.
 IPV4_LOOPBACK = "127.0.0.1"
 IPV6_LOOPBACK = "::1"
+GAME_ID = re.compile(r"[0-9a-f]{12}")
 
 
 @dataclass
 class _Session:
+    id: str
     game: Game
     started: datetime = field(default_factory=lambda: datetime.now().astimezone())
 
 
 def build_app(games_dir: Path) -> Flask:
-    """The Flask app. Games in play live in memory; each one is saved to `games_dir` after every move."""
+    """The Flask app. Games in play live in memory and are saved to `games_dir` after every move; a game the memory
+    lost to a restart is rebuilt from its log on its next move."""
     app = Flask(__name__, static_folder=str(STATIC_DIR), static_url_path="/static")
     sessions: dict[str, _Session] = {}
 
     def save(session: _Session) -> str:
-        return save_game_log(game_log(session.game, "human", session.started), games_dir).name
+        return save_game_log(game_log(session.game, session.id, "human", session.started), games_dir).name
+
+    def find_session(game_id: str) -> _Session | None:
+        if game_id not in sessions and GAME_ID.fullmatch(game_id):
+            saved = sorted(games_dir.glob(f"*-{game_id}.json"))
+            if saved:
+                log = load_game_log(saved[0])
+                sessions[game_id] = _Session(game_id, restore(log), datetime.fromisoformat(log["started"]))
+        return sessions.get(game_id)
 
     def bad_request(message: str, status: int = 400):
         return jsonify({"error": message}), status
@@ -53,20 +65,19 @@ def build_app(games_dir: Path) -> Flask:
         seed = (request.get_json(silent=True) or {}).get("seed")
         if type(seed) is not int or seed < 0:
             return bad_request("the seed must be a whole number, 0 or more")
-        game_id = uuid.uuid4().hex
-        sessions[game_id] = _Session(Game(make_scenario(seed)))
+        game_id = uuid.uuid4().hex[:12]
+        sessions[game_id] = _Session(game_id, Game(make_scenario(seed)))
         log_file = save(sessions[game_id])
         return jsonify({"id": game_id, "state": sessions[game_id].game.snapshot(), "log_file": log_file})
 
     @app.post("/api/games/<game_id>/moves")
     def move(game_id: str):
-        session = sessions.get(game_id)
+        try:
+            session = find_session(game_id)
+        except ReplayMismatchError as error:
+            return bad_request(f"This game cannot continue: the rules changed since it was saved ({error}).", 409)
         if session is None:
-            return bad_request(
-                "This game is no longer running: the server was restarted. Its moves so far are saved, "
-                "so pick it under Replay, or start a new game.",
-                404,
-            )
+            return bad_request("There is no saved game with this id. Start a new game.", 404)
         body = request.get_json(silent=True) or {}
         try:
             record = session.game.play(body.get("move") or {})

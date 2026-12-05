@@ -6,10 +6,11 @@ from datetime import datetime
 import pytest
 
 from scrapbench.game import Game, MoveError
-from scrapbench.record import ReplayMismatchError, game_log, load_game_log, replay, save_game_log
+from scrapbench.record import ReplayMismatchError, game_log, load_game_log, replay, restore, save_game_log
 from scrapbench.scenarios import make_scenario
 
 STARTED = datetime(2026, 12, 5, 9, 30)
+GAME_ID = "0123456789ab"
 MOVES = [
     {"action": "sell", "trader": "mara", "item": "a3", "price": 24, "condition": "good"},
     {"action": "buy", "trader": "vex", "item": "a9", "price": 5},
@@ -72,23 +73,31 @@ def test_the_finished_snapshot_prices_the_result_and_keeps_the_tank_in_the_recip
 
 def test_a_saved_log_replays_to_the_same_game(tmp_path):
     game = _played()
-    path = save_game_log(game_log(game, "human", STARTED), tmp_path)
-    assert path.name == "20261205-093000-seed0-human.json"
+    path = save_game_log(game_log(game, GAME_ID, "human", STARTED), tmp_path)
+    assert path.name == "20261205-093000-seed0-human-0123456789ab.json"
     steps = replay(load_game_log(path))
     assert len(steps) == len(MOVES) + 1
     assert steps[0]["history"] == [] and steps[0]["turns_used"] == 0
     assert steps[-1] == game.snapshot()
 
 
+def test_restore_rebuilds_the_game_in_play():
+    game = _played()
+    restored = restore(game_log(game, GAME_ID, "human", STARTED))
+    assert restored.snapshot() == game.snapshot()
+    move = {"action": "buy", "trader": "gus", "item": "a11", "price": 21}
+    assert restored.play(move).message == game.play(move).message
+
+
 def test_a_note_travels_through_the_log_into_the_replay(tmp_path):
     game = Game(make_scenario(0))
     game.play({"action": "wait"}, note="Thinking it over.")
-    steps = replay(game_log(game, "model", STARTED))
+    steps = replay(game_log(game, GAME_ID, "model", STARTED))
     assert steps[-1]["history"][0]["note"] == "Thinking it over."
 
 
 def test_a_log_whose_answers_changed_fails_loudly():
-    log = game_log(_played(), "human", STARTED)
+    log = game_log(_played(), GAME_ID, "human", STARTED)
     log["turns"][0]["message"] = "Mara: something else."
     with pytest.raises(ReplayMismatchError, match="turn 1"):
         replay(log)

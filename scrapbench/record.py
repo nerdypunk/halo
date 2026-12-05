@@ -1,7 +1,8 @@
-"""Saved games: one JSON log per game (its seed and every turn), and the replay that rebuilds each step from it.
-A human's game and a model's game share the format, so the same replay shows either."""
+"""Saved games: one JSON log per game (its id, seed and every turn), the replay that rebuilds each step from it, and
+the restore that rebuilds a game in play. A human's game and a model's game share the format."""
 
 import json
+from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -16,10 +17,11 @@ class ReplayMismatchError(RuntimeError):
     """A replayed move did not give the answer the log recorded: the game's rules changed since the log was saved."""
 
 
-def game_log(game: Game, player: str, started: datetime) -> dict[str, Any]:
+def game_log(game: Game, game_id: str, player: str, started: datetime) -> dict[str, Any]:
     snapshot = game.snapshot()
     return {
         "format": LOG_FORMAT,
+        "id": game_id,
         "seed": game.scenario.seed,
         "player": player,
         "started": started.isoformat(timespec="seconds"),
@@ -30,7 +32,7 @@ def game_log(game: Game, player: str, started: datetime) -> dict[str, Any]:
 
 def log_file_name(log: dict[str, Any]) -> str:
     started = datetime.fromisoformat(log["started"])
-    return f"{started:%Y%m%d-%H%M%S}-seed{log['seed']}-{log['player']}.json"
+    return f"{started:%Y%m%d-%H%M%S}-seed{log['seed']}-{log['player']}-{log['id']}.json"
 
 
 def save_game_log(log: dict[str, Any], directory: Path) -> Path:
@@ -47,16 +49,26 @@ def load_game_log(path: Path) -> dict[str, Any]:
     return log
 
 
-def replay(log: dict[str, Any], weights: RewardWeights | None = None) -> list[dict[str, Any]]:
-    """The game's snapshot before the first turn and after each one, rebuilt by playing the logged moves again.
+def _played_again(log: dict[str, Any]) -> Iterator[Game]:
+    """The log's game before the first turn and after each one, rebuilt by playing the logged moves again.
     Raises `ReplayMismatchError` on the first turn whose answer differs from the log."""
     game = Game(make_scenario(log["seed"]))
-    snapshots = [game.snapshot(weights)]
+    yield game
     for turn in log["turns"]:
         record = game.play(turn["move"], note=turn.get("note"))
         if record.message != turn["message"]:
             raise ReplayMismatchError(
                 f"turn {turn['turn']}: the log says {turn['message']!r}, the game now says {record.message!r}"
             )
-        snapshots.append(game.snapshot(weights))
-    return snapshots
+        yield game
+
+
+def replay(log: dict[str, Any], weights: RewardWeights | None = None) -> list[dict[str, Any]]:
+    """The game's snapshot before the first turn and after each one. Raises `ReplayMismatchError` as `restore` does."""
+    return [game.snapshot(weights) for game in _played_again(log)]
+
+
+def restore(log: dict[str, Any]) -> Game:
+    """The live game the log records, ready for its next move. Raises `ReplayMismatchError` on a changed answer."""
+    *_, game = _played_again(log)
+    return game
