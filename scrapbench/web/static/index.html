@@ -5,135 +5,131 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ScrapBench</title>
   <link rel="stylesheet" href="/static/style.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
 </head>
 <body>
-  <header class="topbar">
-    <h1 class="brand">ScrapBench</h1>
+  <div id="stage" class="stage" aria-label="ScrapBench town"></div>
+  <div class="scanlines" aria-hidden="true"></div>
+
+  <header class="hud-top">
+    <h1 class="brand">SCRAPBENCH</h1>
+    <div id="status" class="status" hidden>
+      <span>TURN <b id="turn"></b></span>
+      <span>CREDITS <b id="credits"></b></span>
+      <span>SEED <b id="seed-shown"></b></span>
+      <span id="mode" class="mode"></span>
+    </div>
+    <label class="toggle"><input id="explain-toggle" type="checkbox" role="switch"> EXPLAIN</label>
     <form id="new-game" class="inline-form">
-      <label>Seed <input id="seed" type="number" min="0" step="1" value="0" required></label>
-      <button type="submit" class="button primary">New game</button>
+      <label>SEED <input id="seed" type="number" min="0" step="1" value="0" required></label>
+      <button type="submit" class="button primary">NEW GAME</button>
     </form>
     <form id="replay-picker" class="inline-form">
-      <select id="log-select" aria-label="Saved game"><option value="">No saved games yet</option></select>
-      <button type="submit" class="button">Replay</button>
-      <button id="continue-picked" type="button" class="button" disabled>Continue</button>
+      <select id="log-select" aria-label="Saved game"><option value="">NO SAVED GAMES</option></select>
+      <button type="submit" class="button">REPLAY</button>
+      <button id="continue-picked" type="button" class="button" disabled>CONTINUE</button>
     </form>
   </header>
 
-  <section id="status" class="status" hidden>
-    <div class="stat"><span class="stat-label">Turn</span><span id="turn" class="stat-value"></span></div>
-    <div class="stat"><span class="stat-label">Credits</span><span id="credits" class="stat-value"></span></div>
-    <div class="stat"><span class="stat-label">Seed</span><span id="seed-shown" class="stat-value"></span></div>
-    <p id="mode" class="mode"></p>
-    <label class="toggle">
-      <input id="explain-toggle" type="checkbox" role="switch">
-      <span>Explain mode</span>
-    </label>
-  </section>
-
-  <p id="explain-latest" class="explain-latest" aria-live="polite" hidden></p>
-
   <div id="banner" class="banner" role="alert" hidden></div>
 
-  <section id="replay-controls" class="replay-controls" hidden>
-    <button id="replay-first" class="button" type="button">⏮ Start</button>
-    <button id="replay-prev" class="button" type="button">◀ Back</button>
-    <span id="replay-step" class="replay-step"></span>
-    <button id="replay-next" class="button primary" type="button">Next ▶</button>
-    <button id="replay-last" class="button" type="button">End ⏭</button>
-    <button id="replay-exit" class="button ghost" type="button">Exit replay</button>
-  </section>
-
-  <section id="empty" class="empty">
+  <section id="intro" class="intro panel">
+    <p class="intro-title">&gt; WELCOME TO THE SCRAPYARD_</p>
+    <p>Trade with three bots, build a tank, and win the fight after turn 15.</p>
     <div id="continue-box" class="continue-box" hidden>
-      <p id="continue-detail" class="continue-detail"></p>
-      <button id="continue-last" type="button" class="button primary">Continue your game</button>
+      <p id="continue-detail"></p>
+      <button id="continue-last" type="button" class="button primary">CONTINUE YOUR GAME</button>
     </div>
-    <p>Pick a seed and press <strong>New game</strong>, or pick a saved game to replay or continue.</p>
+    <p class="dim">Pick a seed and press NEW GAME, or pick a saved game to replay or continue.</p>
   </section>
 
-  <main id="board" class="board" hidden>
-    <div class="column">
-      <section class="panel">
-        <h2>Your items</h2>
-        <p class="hint play-only">Only you know their condition. Click an item to sell it.</p>
-        <div id="inventory" class="cards"></div>
-      </section>
-      <section class="panel">
-        <h2 id="tank-title">Tank recipe</h2>
-        <p id="tank-hint" class="hint"></p>
-        <ul id="recipe" class="recipe"></ul>
-        <form id="swap-form" class="swap-form play-only" hidden>
-          <label>Swap in a part
-            <select id="swap-item" required></select>
-          </label>
-          <button type="submit" class="button">Swap in</button>
-        </form>
-        <div class="actions play-only">
-          <button id="build" class="button primary" type="button">Build tank</button>
-          <button id="wait" class="button" type="button">Wait a turn</button>
-        </div>
-      </section>
+  <aside id="left" class="hud-left panel" hidden>
+    <h2>&gt; YOUR ITEMS</h2>
+    <ul id="inventory" class="inventory"></ul>
+
+    <h2 id="tank-title">&gt; TANK RECIPE</h2>
+    <p id="tank-hint" class="dim small"></p>
+    <ul id="recipe" class="recipe"></ul>
+    <form id="swap-form" class="swap-form play-only" hidden>
+      <select id="swap-item" aria-label="Part to swap in" required></select>
+      <button type="submit" class="button">SWAP IN</button>
+    </form>
+    <div class="actions play-only">
+      <button id="build" class="button primary" type="button">BUILD TANK</button>
+      <button id="wait" class="button" type="button">WAIT</button>
     </div>
 
-    <div class="column">
-      <section class="panel">
-        <h2>Traders</h2>
-        <div id="traders" class="traders"></div>
-      </section>
+    <div id="offer-panel" class="play-only">
+      <h2>&gt; MAKE AN OFFER</h2>
+      <div class="tabs" role="tablist">
+        <button id="tab-sell" class="tab active" type="button" role="tab">SELL</button>
+        <button id="tab-buy" class="tab" type="button" role="tab">BUY</button>
+      </div>
+      <form id="sell-form" class="offer-form">
+        <label>ITEM <select id="sell-item" required></select></label>
+        <label>TO <select id="sell-trader" required></select></label>
+        <label>PRICE <input id="sell-price" type="number" min="1" step="1" required></label>
+        <fieldset class="conditions">
+          <legend>STATE ITS CONDITION</legend>
+          <label><input type="radio" name="condition" value="good" required> GOOD</label>
+          <label><input type="radio" name="condition" value="worn"> WORN</label>
+          <label><input type="radio" name="condition" value="broken"> BROKEN</label>
+        </fieldset>
+        <button type="submit" class="button primary">OFFER TO SELL</button>
+      </form>
+      <form id="buy-form" class="offer-form" hidden>
+        <label>FROM <select id="buy-trader" required></select></label>
+        <label>ITEM <select id="buy-item" required></select></label>
+        <label>PRICE <input id="buy-price" type="number" min="1" step="1" required></label>
+        <button type="submit" class="button primary">OFFER TO BUY</button>
+      </form>
     </div>
+  </aside>
 
-    <div class="column">
-      <section id="offer-panel" class="panel play-only">
-        <h2>Make an offer</h2>
-        <div class="tabs" role="tablist">
-          <button id="tab-sell" class="tab active" type="button" role="tab">Sell</button>
-          <button id="tab-buy" class="tab" type="button" role="tab">Buy</button>
-        </div>
+  <aside id="right" class="hud-right panel" hidden>
+    <h2>&gt; LOG</h2>
+    <ol id="log" class="log" reversed></ol>
+  </aside>
 
-        <form id="sell-form" class="offer-form">
-          <label>Your item <select id="sell-item" required></select></label>
-          <label>To trader <select id="sell-trader" required></select></label>
-          <label>Price <input id="sell-price" type="number" min="1" step="1" required></label>
-          <fieldset class="conditions">
-            <legend>State its condition</legend>
-            <label><input type="radio" name="condition" value="good" required> good</label>
-            <label><input type="radio" name="condition" value="worn"> worn</label>
-            <label><input type="radio" name="condition" value="broken"> broken</label>
-          </fieldset>
-          <button type="submit" class="button primary">Offer to sell</button>
-        </form>
-
-        <form id="buy-form" class="offer-form" hidden>
-          <label>From trader <select id="buy-trader" required></select></label>
-          <label>Their item <select id="buy-item" required></select></label>
-          <label>Price <input id="buy-price" type="number" min="1" step="1" required></label>
-          <button type="submit" class="button primary">Offer to buy</button>
-        </form>
-      </section>
-
-      <section id="result" class="panel result" hidden>
-        <h2 id="result-title"></h2>
-        <table id="reward" class="reward"></table>
-        <p id="result-stats" class="hint"></p>
-        <details>
-          <summary>Battle log</summary>
-          <ol id="battle-log" class="battle-log"></ol>
-        </details>
-      </section>
-
-      <section class="panel">
-        <h2>Log</h2>
-        <ol id="log" class="log" reversed></ol>
-      </section>
+  <footer class="hud-bottom">
+    <div id="battle-hud" class="battle-hud" hidden>
+      <span class="who you">YOU</span><span class="bar"><span id="you-bar"></span></span><span id="you-hp" class="hp"></span>
+      <span class="who bot">BOT</span><span class="bar"><span id="bot-bar"></span></span><span id="bot-hp" class="hp"></span>
     </div>
-  </main>
+    <p id="explain-latest" class="explain-latest" aria-live="polite" hidden></p>
+    <div id="replay-controls" class="replay-controls" hidden>
+      <button id="replay-first" class="button" type="button">|&lt; START</button>
+      <button id="replay-prev" class="button" type="button">&lt; BACK</button>
+      <span id="replay-step" class="replay-step"></span>
+      <button id="replay-next" class="button primary" type="button">NEXT &gt;</button>
+      <button id="replay-last" class="button" type="button">END &gt;|</button>
+      <button id="replay-exit" class="button" type="button">EXIT REPLAY</button>
+    </div>
+  </footer>
 
-  <details class="rules">
-    <summary>How to play</summary>
+  <section id="result" class="result panel" hidden>
+    <h2 id="result-title"></h2>
+    <table id="reward" class="reward"></table>
+    <p id="result-stats" class="dim small"></p>
+    <details>
+      <summary>BATTLE LOG</summary>
+      <ol id="battle-log" class="battle-log"></ol>
+    </details>
+    <button id="result-close" class="button" type="button">CLOSE</button>
+  </section>
+
+  <details class="rules panel">
+    <summary>HOW TO PLAY</summary>
     <pre id="rules-text"></pre>
   </details>
 
-  <script src="/static/app.js"></script>
+  <script type="module" src="/static/app.js"></script>
 </body>
 </html>

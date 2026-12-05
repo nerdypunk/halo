@@ -18,8 +18,19 @@ class Tank:
 
 
 @dataclass(frozen=True)
+class Shot:
+    """One shot of the fight and both tanks' hp right after it."""
+
+    by_you: bool
+    damage: float
+    hp: float
+    enemy_hp: float
+
+
+@dataclass(frozen=True)
 class BattleReport:
-    """How the fight went. `score` is the game's objective: 0 with no tank, below 0.4 on a loss, 0.6 and up on a win."""
+    """How the fight went. `score` is the game's objective: 0 with no tank, below 0.4 on a loss, 0.6 and up on a win.
+    `shots` holds every shot in order, for an animation to replay."""
 
     won: bool
     rounds: int
@@ -28,6 +39,9 @@ class BattleReport:
     damage_dealt: float
     score: float
     log: tuple[str, ...]
+    tank: Tank | None
+    enemy: Tank
+    shots: tuple[Shot, ...]
 
 
 def build_tank(parts: list[Item]) -> Tank:
@@ -50,7 +64,9 @@ def _hit(attacker: Tank, defender: Tank) -> float:
 def fight(tank: Tank | None, enemy: Tank) -> BattleReport:
     """Fight round by round until one tank is destroyed. The faster tank fires first; on a tie the enemy does."""
     if tank is None:
-        return BattleReport(False, 0, 0.0, enemy.hp, 0.0, 0.0, ("You have no tank. The bot tank wins.",))
+        return BattleReport(
+            False, 0, 0.0, enemy.hp, 0.0, 0.0, ("You have no tank. The bot tank wins.",), None, enemy, ()
+        )
     hp, enemy_hp = tank.hp, enemy.hp
     you_first = tank.speed > enemy.speed
     log = [
@@ -59,15 +75,18 @@ def fight(tank: Tank | None, enemy: Tank) -> BattleReport:
         "You fire first." if you_first else "The bot tank fires first.",
     ]
     rounds = 0
+    shots = []
     while hp > 0 and enemy_hp > 0 and rounds < MAX_ROUNDS:
         rounds += 1
         for yours in (you_first, not you_first):
             if hp <= 0 or enemy_hp <= 0:
                 break
+            damage = _hit(tank, enemy) if yours else _hit(enemy, tank)
             if yours:
-                enemy_hp -= _hit(tank, enemy)
+                enemy_hp -= damage
             else:
-                hp -= _hit(enemy, tank)
+                hp -= damage
+            shots.append(Shot(yours, round(damage, 2), round(max(hp, 0.0), 2), round(max(enemy_hp, 0.0), 2)))
         log.append(f"Round {rounds}: you {max(hp, 0):.1f} hp, bot {max(enemy_hp, 0):.1f} hp.")
     won = enemy_hp <= 0 < hp
     damage = min(enemy.hp - max(enemy_hp, 0.0), enemy.hp)
@@ -77,4 +96,6 @@ def fight(tank: Tank | None, enemy: Tank) -> BattleReport:
     else:
         score = 0.1 + 0.3 * damage / enemy.hp
         log.append("You lose.")
-    return BattleReport(won, rounds, max(hp, 0.0), max(enemy_hp, 0.0), damage, round(score, 4), tuple(log))
+    return BattleReport(
+        won, rounds, max(hp, 0.0), max(enemy_hp, 0.0), damage, round(score, 4), tuple(log), tank, enemy, tuple(shots)
+    )

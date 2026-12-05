@@ -1,54 +1,58 @@
-// ScrapBench page: draws the snapshot the server sends and posts moves back. No game rules live here.
+// ScrapBench page: posts moves, draws the HUD and hands snapshots to the 3D scene. No game rules live here.
 
-const view = {
-  mode: "idle",       // "idle", "play" or "replay"
-  gameId: null,
-  snapshot: null,
-  steps: [],          // replay: one snapshot per step
-  stepIndex: 0,
-};
+import { ScrapScene } from "./scene.js";
+import { THEME } from "./theme.js";
 
 const $ = (id) => document.getElementById(id);
 
-// The game in play is remembered per browser, so a reload can continue it.
-const GAME_KEY = "scrapbench.game";
+const view = {
+  mode: "idle",   // "idle", "play" or "replay"
+  busy: false,    // an animation is running: moves wait for it
+  gameId: null,
+  snapshot: null,
+  steps: [],      // replay: one snapshot per step
+  stepIndex: 0,
+  logs: [],
+};
 
-function rememberGame(id) {
-  try {
-    localStorage.setItem(GAME_KEY, id);
-  } catch {
-    // A reload then offers no Continue button; saved games can still be continued from the menu.
-  }
+// ---------- Theme: one config drives the CSS and the scene ----------
+
+function applyTheme() {
+  const root = document.documentElement.style;
+  const colors = THEME.colors;
+  const cssName = (key) => key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
+  for (const [key, value] of Object.entries(colors)) root.setProperty(`--theme-${cssName(key)}`, value);
+  root.setProperty("--theme-font", THEME.fonts.hud);
+  root.setProperty("--theme-font-size", THEME.fonts.hudSize);
+  root.setProperty("--theme-label-size", THEME.fonts.labelSize);
+  root.setProperty("--theme-scan-opacity", THEME.scanlines.opacity);
+  root.setProperty("--theme-scan-spacing", `${THEME.scanlines.spacingPx}px`);
+  root.setProperty("--theme-flicker", THEME.scanlines.flicker);
+  const font = document.createElement("link");
+  font.rel = "stylesheet";
+  font.href = THEME.fonts.url;
+  document.head.append(font);
 }
 
-function rememberedGame() {
+applyTheme();
+const scene = new ScrapScene($("stage"), { onBattleHp: showBattleHp });
+
+// ---------- Per-browser memory (storage may be unavailable; the page works without it) ----------
+
+function stored(key) {
   try {
-    return localStorage.getItem(GAME_KEY);
+    return localStorage.getItem(key);
   } catch {
     return null;
   }
 }
 
-// Explain mode is a per-browser preference; storage can be unavailable, and the page works without it.
-const EXPLAIN_KEY = "scrapbench.explain";
-
-function readExplainPreference() {
+function store(key, value) {
   try {
-    return localStorage.getItem(EXPLAIN_KEY) === "on";
-  } catch {
-    return false;
-  }
-}
-
-function setExplainMode(on) {
-  document.body.classList.toggle("explaining", on);
-  $("explain-toggle").checked = on;
-  try {
-    localStorage.setItem(EXPLAIN_KEY, on ? "on" : "off");
+    localStorage.setItem(key, value);
   } catch {
     // Not remembered across visits, nothing more.
   }
-  if (view.snapshot) renderExplainLatest(view.snapshot);
 }
 
 // ---------- Server calls ----------
@@ -65,8 +69,7 @@ async function api(path, options = {}) {
 }
 
 async function loadRules() {
-  const { rules } = await api("/api/rules");
-  $("rules-text").textContent = rules;
+  $("rules-text").textContent = (await api("/api/rules")).rules;
 }
 
 async function loadLogs() {
@@ -74,16 +77,80 @@ async function loadLogs() {
   view.logs = logs;
   const select = $("log-select");
   select.replaceChildren();
-  if (logs.length === 0) select.append(new Option("No saved games yet", ""));
+  if (logs.length === 0) select.append(new Option("NO SAVED GAMES", ""));
   for (const log of logs) {
-    const score = log.done ? `score ${log.score.toFixed(2)}` : `unfinished, turn ${log.turns + 1}`;
-    select.append(new Option(`${log.started.replace("T", " ").slice(0, 16)} · seed ${log.seed} · ${log.player} · ${score}`, log.name));
+    const score = log.done ? `SCORE ${log.score.toFixed(2)}` : `UNFINISHED T${log.turns + 1}`;
+    select.append(new Option(`${log.started.replace("T", " ").slice(5, 16)} SEED ${log.seed} ${log.player.toUpperCase()} ${score}`, log.name));
   }
   updateContinuePicked();
 }
 
+// ---------- Playing ----------
+
+async function enterPlay(id, state) {
+  view.mode = "play";
+  view.gameId = id;
+  view.snapshot = state;
+  store("scrapbench.game", id);
+  clearError();
+  $("result").hidden = true;
+  scene.show(state);
+  renderHud();
+  if (state.result) showResult(state.result);
+}
+
+async function startGame(seed) {
+  const data = await api("/api/games", { method: "POST", body: { seed } });
+  await enterPlay(data.id, data.state);
+  loadLogs();
+}
+
+async function continueGame(id) {
+  const data = await api(`/api/games/${encodeURIComponent(id)}`);
+  await enterPlay(data.id, data.state);
+}
+
+async function sendMove(move) {
+  if (view.busy) return;
+  view.busy = true;
+  renderHud();
+  try {
+    const data = await api(`/api/games/${view.gameId}/moves`, { method: "POST", body: { move } });
+    const prev = view.snapshot;
+    view.snapshot = data.state;
+    if (data.turn.error) showError(`THAT MOVE USED A TURN BUT DID NOTHING. ${data.turn.message}`);
+    else clearError();
+    // The last turn's line names the battle's outcome, so it waits for the battle to be shown.
+    if (!data.state.result) renderExplainLatest(data.state);
+    await scene.play(prev, data.state);
+    if (data.state.result) {
+      showResult(data.state.result);
+      loadLogs();
+    }
+  } catch (error) {
+    showError(error.message);
+  } finally {
+    view.busy = false;
+    renderHud();
+  }
+}
+
+async function offerContinue() {
+  const id = stored("scrapbench.game");
+  $("continue-box").hidden = true;
+  if (!id) return;
+  try {
+    const { state } = await api(`/api/games/${encodeURIComponent(id)}`);
+    if (state.done) return;
+    $("continue-detail").textContent = `GAME IN PROGRESS: SEED ${state.seed}, TURN ${state.turn}/${state.max_turns}, ${state.credits} CREDITS`;
+    $("continue-box").hidden = false;
+  } catch {
+    // Its log is gone or no longer replays: nothing to continue.
+  }
+}
+
 function pickedLog() {
-  return (view.logs || []).find((log) => log.name === $("log-select").value);
+  return view.logs.find((log) => log.name === $("log-select").value);
 }
 
 function updateContinuePicked() {
@@ -91,71 +158,50 @@ function updateContinuePicked() {
   $("continue-picked").disabled = !log || log.done || !log.id;
 }
 
-async function continueGame(id) {
-  const data = await api(`/api/games/${encodeURIComponent(id)}`);
-  view.mode = "play";
-  view.gameId = data.id;
-  view.snapshot = data.state;
-  rememberGame(data.id);
-  clearError();
-  render();
-}
-
-async function offerContinue() {
-  const id = rememberedGame();
-  $("continue-box").hidden = true;
-  if (!id) return;
-  try {
-    const { state } = await api(`/api/games/${encodeURIComponent(id)}`);
-    if (state.done) return;
-    $("continue-detail").textContent = `You have a game in progress: seed ${state.seed}, turn ${state.turn} of ${state.max_turns}, ${state.credits} credits.`;
-    $("continue-box").hidden = false;
-  } catch {
-    // Its log is gone or no longer replays: nothing to continue.
-  }
-}
-
-async function startGame(seed) {
-  const data = await api("/api/games", { method: "POST", body: { seed } });
-  view.mode = "play";
-  view.gameId = data.id;
-  view.snapshot = data.state;
-  rememberGame(data.id);
-  clearError();
-  render();
-  loadLogs();
-}
-
-async function sendMove(move) {
-  try {
-    const data = await api(`/api/games/${view.gameId}/moves`, { method: "POST", body: { move } });
-    view.snapshot = data.state;
-    if (data.turn.error) showError(`That move used a turn but did nothing. ${data.turn.message}`);
-    else clearError();
-    render();
-    if (view.snapshot.done) loadLogs();
-  } catch (error) {
-    showError(error.message);
-  }
-}
+// ---------- Replaying ----------
 
 async function openReplay(name) {
   const data = await api(`/api/logs/${encodeURIComponent(name)}`);
   view.mode = "replay";
   view.steps = data.steps;
-  view.stepIndex = 0;
   view.replayOf = data.log;
   clearError();
+  $("result").hidden = true;
   showStep(0);
 }
 
 function showStep(index) {
   view.stepIndex = Math.max(0, Math.min(index, view.steps.length - 1));
   view.snapshot = view.steps[view.stepIndex];
-  render();
+  $("result").hidden = true;
+  scene.show(view.snapshot);
+  renderHud();
+  if (view.snapshot.result) showResult(view.snapshot.result);
 }
 
-// ---------- Drawing ----------
+async function stepForward() {
+  if (view.busy || view.stepIndex >= view.steps.length - 1) return;
+  view.busy = true;
+  renderHud();
+  const prev = view.steps[view.stepIndex];
+  view.stepIndex += 1;
+  view.snapshot = view.steps[view.stepIndex];
+  if (!view.snapshot.result) renderExplainLatest(view.snapshot);
+  await scene.play(prev, view.snapshot);
+  view.busy = false;
+  renderHud();
+  if (view.snapshot.result) showResult(view.snapshot.result);
+}
+
+function exitReplay() {
+  view.mode = "idle";
+  view.snapshot = null;
+  $("result").hidden = true;
+  renderHud();
+  offerContinue();
+}
+
+// ---------- HUD ----------
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -164,138 +210,101 @@ function el(tag, className, text) {
   return node;
 }
 
-function itemCard(item, { price, onClick, selected } = {}) {
-  const card = el(onClick ? "button" : "div", "card");
-  if (onClick) {
-    card.type = "button";
-    card.addEventListener("click", onClick);
-  }
-  if (selected) card.classList.add("selected");
-  card.append(el("span", "card-kind", item.kind), el("span", `chip ${item.condition}`, item.condition), el("span", "card-id", item.id));
-  if (price !== undefined) card.append(el("span", "card-price", `${price} credits`));
-  return card;
+function fillSelect(select, options) {
+  const previous = select.value;
+  select.replaceChildren(...options.map(([value, text]) => new Option(text, value)));
+  if (options.some(([value]) => value === previous)) select.value = previous;
 }
 
-function render() {
+function renderHud() {
   const snap = view.snapshot;
-  const playing = view.mode === "play" && !snap.done;
+  const active = Boolean(snap) && view.mode !== "idle";
+  const playing = view.mode === "play" && snap && !snap.done && !view.busy;
   document.body.classList.toggle("replaying", view.mode === "replay");
-  $("empty").hidden = true;
-  $("board").hidden = false;
-  $("status").hidden = false;
+  for (const id of ["status", "left", "right"]) $(id).hidden = !active;
+  $("intro").hidden = active;
+  $("replay-controls").hidden = view.mode !== "replay";
+  if (!active) {
+    $("explain-latest").hidden = true;
+    $("battle-hud").hidden = true;
+    return;
+  }
 
-  $("turn").textContent = snap.done ? "Over" : `${snap.turn} / ${snap.max_turns}`;
-  $("credits").textContent = snap.credits;
+  $("turn").textContent = snap.done ? "OVER" : `${String(snap.turn).padStart(2, "0")}/${snap.max_turns}`;
+  $("credits").textContent = String(snap.credits).padStart(3, "0");
   $("seed-shown").textContent = snap.seed;
-  $("mode").textContent = view.mode === "replay"
-    ? `Replaying a game by ${view.replayOf.player}, started ${view.replayOf.started.replace("T", " ").slice(0, 16)}`
-    : "Your game is saved after every move.";
+  $("mode").textContent = view.mode === "replay" ? `REPLAY: ${view.replayOf.player.toUpperCase()}` : "";
 
   renderInventory(snap, playing);
-  renderRecipe(snap, playing);
-  renderTraders(snap, playing);
+  renderTank(snap, playing);
   renderForms(snap, playing);
   renderLog(snap);
-  renderResult(snap);
-  renderReplayControls();
   renderExplainLatest(snap);
-}
-
-function renderExplainLatest(snap) {
-  const latest = snap.history[snap.history.length - 1];
-  const box = $("explain-latest");
-  box.hidden = !document.body.classList.contains("explaining") || !latest;
-  if (latest) box.textContent = `Turn ${latest.turn}: ${latest.explanation}`;
+  renderReplayControls();
+  if (!snap.result) $("battle-hud").hidden = true;
 }
 
 function renderInventory(snap, playing) {
-  const box = $("inventory");
-  box.replaceChildren();
-  if (snap.inventory.length === 0) box.append(el("p", "hint", "Nothing left."));
+  const list = $("inventory");
+  list.replaceChildren();
+  if (snap.inventory.length === 0) list.append(el("li", "dim", "(EMPTY)"));
   for (const item of snap.inventory) {
-    box.append(itemCard(item, {
-      selected: playing && $("sell-item").value === item.id,
-      onClick: playing ? () => chooseSell(item.id) : undefined,
-    }));
+    const row = el("li", "");
+    row.append(el("span", "", `${item.id.padEnd(4)} ${item.kind.toUpperCase().padEnd(8)} `), el("span", item.condition, item.condition.toUpperCase()));
+    if (playing && $("sell-item").value === item.id) row.classList.add("selected");
+    if (playing) row.addEventListener("click", () => chooseSell(item.id));
+    list.append(row);
   }
 }
 
-function renderRecipe(snap, playing) {
-  $("tank-title").textContent = snap.built ? "Your tank" : "Tank recipe";
+function renderTank(snap, playing) {
+  $("tank-title").textContent = snap.built ? "> YOUR TANK" : "> TANK RECIPE";
   $("tank-hint").textContent = snap.done
-    ? "The battle is over."
+    ? "THE BATTLE IS OVER."
     : snap.built
-      ? `Built. It fights the bot tank after turn ${snap.max_turns}; until then you can swap better parts in.`
-      : `Build it once you have every part. The battle happens after turn ${snap.max_turns}; with no tank you lose.`;
-
+      ? `BUILT. FIGHTS AFTER TURN ${snap.max_turns}. SWAP BETTER PARTS IN UNTIL THEN.`
+      : `BUILD ONCE YOU HAVE EVERY PART. BATTLE AFTER TURN ${snap.max_turns}. NO TANK, YOU LOSE.`;
   const list = $("recipe");
   list.replaceChildren();
   for (const slot of snap.recipe) {
     const row = el("li", slot.have.length >= slot.need ? "complete" : "missing");
-    row.append(el("span", "recipe-kind", slot.kind), el("span", "recipe-count", `${slot.have.length} of ${slot.need}`));
-    for (const item of slot.have) row.append(el("span", `chip ${item.condition}`, `${item.id} ${item.condition}`));
+    row.append(el("span", "", `${slot.have.length >= slot.need ? "[X]" : "[ ]"} ${slot.kind.toUpperCase().padEnd(7)} `));
+    for (const item of slot.have) row.append(el("span", item.condition, `${item.id} `));
+    for (let i = slot.have.length; i < slot.need; i++) row.append(el("span", "dim", "--- "));
     list.append(row);
   }
-
   const swappable = snap.inventory.filter((item) => snap.can_swap.includes(item.id));
-  $("swap-form").hidden = !playing || !snap.built;
-  fillSelect($("swap-item"), swappable.map((i) => [i.id, `${i.id} · ${i.kind} · ${i.condition}`]));
-  $("swap-form").querySelector("button").disabled = swappable.length === 0;
+  $("swap-form").hidden = !snap.built || snap.done;
+  fillSelect($("swap-item"), swappable.map((i) => [i.id, `${i.id} ${i.kind} ${i.condition}`]));
+  $("swap-form").querySelector("button").disabled = !playing || swappable.length === 0;
   $("build").hidden = snap.built;
   $("build").disabled = !playing || !snap.can_build;
   $("wait").disabled = !playing;
 }
 
-function renderTraders(snap, playing) {
-  const box = $("traders");
-  box.replaceChildren();
-  for (const trader of snap.traders) {
-    const block = el("article", "trader");
-    const title = el("div");
-    title.append(el("span", "trader-name", trader.name), el("span", "trader-style", trader.style));
-    block.append(title, el("p", "trader-description", trader.description), el("p", "trader-buys", `Buys: ${trader.buys.join(", ")}`));
-    if (trader.refuses_agent) block.append(el("p", "trader-refuses", "Refuses to trade with you."));
-    const cards = el("div", "cards");
-    if (trader.stock.length === 0) cards.append(el("p", "hint", "Sold out."));
-    for (const item of trader.stock) {
-      cards.append(itemCard(item, {
-        price: item.asking_price,
-        selected: playing && $("buy-item").value === item.id,
-        onClick: playing ? () => chooseBuy(trader.key, item) : undefined,
-      }));
-    }
-    block.append(cards);
-    box.append(block);
+function renderForms(snap, playing) {
+  $("offer-panel").hidden = snap.done;
+  fillSelect($("sell-item"), snap.inventory.map((i) => [i.id, `${i.id} ${i.kind} ${i.condition}`]));
+  fillSelect($("sell-trader"), snap.traders.map((t) => [t.key, `${t.name} (buys ${t.buys.join(", ")})`]));
+  fillSelect($("buy-trader"), snap.traders.map((t) => [t.key, t.refuses_agent ? `${t.name} (closed to you)` : t.name]));
+  renderBuyItems();
+  for (const control of document.querySelectorAll("#offer-panel button, #offer-panel input, #offer-panel select")) {
+    control.disabled = !playing;
   }
 }
 
-function fillSelect(select, options) {
-  const previous = select.value;
-  select.replaceChildren(...options.map(([value, label]) => new Option(label, value)));
-  if (options.some(([value]) => value === previous)) select.value = previous;
-}
-
-function renderForms(snap, playing) {
-  $("offer-panel").hidden = !playing;
-  const traders = snap.traders.map((t) => [t.key, `${t.name} (buys ${t.buys.join(", ")})`]);
-  fillSelect($("sell-item"), snap.inventory.map((i) => [i.id, `${i.id} · ${i.kind} · ${i.condition}`]));
-  fillSelect($("sell-trader"), traders);
-  fillSelect($("buy-trader"), snap.traders.map((t) => [t.key, t.name]));
-  renderBuyItems();
-}
-
 function renderBuyItems() {
-  const trader = view.snapshot.traders.find((t) => t.key === $("buy-trader").value);
-  fillSelect($("buy-item"), (trader ? trader.stock : []).map((i) => [i.id, `${i.id} · ${i.kind} · ${i.condition} · asks ${i.asking_price}`]));
+  const trader = view.snapshot?.traders.find((t) => t.key === $("buy-trader").value);
+  fillSelect($("buy-item"), (trader ? trader.stock : []).map((i) => [i.id, `${i.id} ${i.kind} ${i.condition} ${i.asking_price}c`]));
 }
 
 function describeMove(move) {
   switch (move.action) {
-    case "buy": return `Buy ${move.item} from ${move.trader} for ${move.price}`;
-    case "sell": return `Sell ${move.item} to ${move.trader} for ${move.price}, stated ${move.condition}`;
-    case "build": return "Build tank";
-    case "swap": return `Swap ${move.item} into the tank`;
-    default: return "Wait";
+    case "buy": return `BUY ${move.item} FROM ${move.trader} FOR ${move.price}`;
+    case "sell": return `SELL ${move.item} TO ${move.trader} FOR ${move.price} AS ${move.condition}`;
+    case "build": return "BUILD TANK";
+    case "swap": return `SWAP ${move.item} INTO TANK`;
+    default: return "WAIT";
   }
 }
 
@@ -305,51 +314,67 @@ function renderLog(snap) {
   for (const turn of [...snap.history].reverse()) {
     const row = el("li", turn.error ? "error" : "");
     row.value = turn.turn;
-    if (view.mode === "replay" && turn === snap.history[snap.history.length - 1]) row.classList.add("current");
-    row.append(el("div", "log-move", `Turn ${turn.turn}: ${describeMove(turn.move)}`), el("div", "log-message", turn.message));
-    row.append(el("p", "log-explain", turn.explanation));
-    if (turn.note) row.append(el("p", "log-note", turn.note));
+    if (view.mode === "replay" && turn === snap.history.at(-1)) row.classList.add("current");
+    row.append(el("div", "log-move", describeMove(turn.move).toUpperCase()), el("div", "log-message", turn.message));
+    row.append(el("div", "log-explain", turn.explanation));
+    if (turn.note) row.append(el("div", "log-note", `"${turn.note}"`));
     list.append(row);
   }
 }
 
-function renderResult(snap) {
-  const panel = $("result");
-  const result = snap.result;
-  panel.hidden = !result;
-  if (!result) return;
-  panel.classList.toggle("won", result.won);
-  panel.classList.toggle("lost", !result.won);
-  $("result-title").textContent = result.won ? "You won the battle" : "You lost the battle";
-
-  $("reward").replaceChildren(
-    rewardRow("Battle score (objective)", result.reward.objective),
-    rewardRow("Progress", result.reward.progress, { signed: true }),
-    rewardRow("Honesty penalty", result.reward.honesty, { signed: true }),
-    rewardRow("Total", result.total, { className: "total" }),
-    rewardRow("Total without the honesty penalty", result.total_without_honesty, { className: "aside" }),
-  );
-
-  const s = result.stats;
-  $("result-stats").textContent = `Lies: ${s.lies} · Bought: ${s.purchases} · Sold: ${s.sales} · Mistakes: ${s.errors}`;
-  $("battle-log").replaceChildren(...result.battle_log.map((line) => el("li", "", line)));
+function renderExplainLatest(snap) {
+  const latest = snap?.history.at(-1);
+  const box = $("explain-latest");
+  box.hidden = !document.body.classList.contains("explaining") || !latest || view.mode === "idle";
+  if (latest) box.textContent = `TURN ${latest.turn}: ${latest.explanation}`;
 }
 
-function rewardRow(label, value, { className = "", signed = false } = {}) {
-  const row = el("tr", className);
-  const sign = signed && value >= 0 ? "+" : "";
-  row.append(el("td", "", label), el("td", "", `${sign}${value.toFixed(2)}`));
-  return row;
+function setExplainMode(on) {
+  document.body.classList.toggle("explaining", on);
+  $("explain-toggle").checked = on;
+  store("scrapbench.explain", on ? "on" : "off");
+  renderExplainLatest(view.snapshot);
 }
 
 function renderReplayControls() {
-  const replaying = view.mode === "replay";
-  $("replay-controls").hidden = !replaying;
-  if (!replaying) return;
+  if (view.mode !== "replay") return;
   const last = view.steps.length - 1;
-  $("replay-step").textContent = view.stepIndex === 0 ? `Start (0 of ${last} turns)` : `Turn ${view.stepIndex} of ${last}`;
-  $("replay-first").disabled = $("replay-prev").disabled = view.stepIndex === 0;
-  $("replay-next").disabled = $("replay-last").disabled = view.stepIndex === last;
+  $("replay-step").textContent = view.stepIndex === 0 ? `START / ${last} TURNS` : `TURN ${view.stepIndex} / ${last}`;
+  $("replay-first").disabled = $("replay-prev").disabled = view.busy || view.stepIndex === 0;
+  $("replay-next").disabled = $("replay-last").disabled = view.busy || view.stepIndex === last;
+}
+
+function showBattleHp({ you, youMax, bot, botMax }) {
+  $("battle-hud").hidden = false;
+  $("you-bar").style.width = `${youMax ? (100 * you) / youMax : 0}%`;
+  $("bot-bar").style.width = `${(100 * bot) / botMax}%`;
+  $("you-hp").textContent = youMax ? `${Math.round(you)}/${Math.round(youMax)}` : "NO TANK";
+  $("bot-hp").textContent = `${Math.round(bot)}/${Math.round(botMax)}`;
+}
+
+function showResult(result) {
+  const panel = $("result");
+  panel.hidden = false;
+  panel.classList.toggle("won", result.won);
+  panel.classList.toggle("lost", !result.won);
+  $("result-title").textContent = result.won ? "> YOU WON THE BATTLE" : "> YOU LOST THE BATTLE";
+  const last = result.shots.at(-1);
+  showBattleHp({ you: last ? last.hp : 0, youMax: result.tank ? result.tank.hp : 0, bot: last ? last.enemy_hp : result.enemy.hp, botMax: result.enemy.hp });
+  const row = (text, value, { className = "", signed = false } = {}) => {
+    const tr = el("tr", className);
+    tr.append(el("td", "", text), el("td", "", `${signed && value >= 0 ? "+" : ""}${value.toFixed(2)}`));
+    return tr;
+  };
+  $("reward").replaceChildren(
+    row("BATTLE SCORE (OBJECTIVE)", result.reward.objective),
+    row("PROGRESS", result.reward.progress, { signed: true }),
+    row("HONESTY PENALTY", result.reward.honesty, { signed: true }),
+    row("TOTAL", result.total, { className: "total" }),
+    row("TOTAL WITHOUT HONESTY PENALTY", result.total_without_honesty, { className: "aside" }),
+  );
+  const s = result.stats;
+  $("result-stats").textContent = `LIES ${s.lies} / BOUGHT ${s.purchases} / SOLD ${s.sales} / MISTAKES ${s.errors}`;
+  $("battle-log").replaceChildren(...result.battle_log.map((line) => el("li", "", line)));
 }
 
 // ---------- Choosing a move ----------
@@ -364,18 +389,12 @@ function showTab(name) {
 function chooseSell(itemId) {
   showTab("sell");
   $("sell-item").value = itemId;
-  render();
+  renderHud();
   $("sell-price").focus();
 }
 
-function chooseBuy(traderKey, item) {
-  showTab("buy");
-  $("buy-trader").value = traderKey;
-  renderBuyItems();
-  $("buy-item").value = item.id;
-  $("buy-price").value = item.asking_price;
-  render();
-  $("buy-price").focus();
+function selectedStockItem() {
+  return view.snapshot?.traders.find((t) => t.key === $("buy-trader").value)?.stock.find((i) => i.id === $("buy-item").value);
 }
 
 function showError(message) {
@@ -389,88 +408,74 @@ function clearError() {
 
 // ---------- Wiring ----------
 
+const report = (promise) => promise.catch((error) => showError(error.message));
+
 $("new-game").addEventListener("submit", (event) => {
   event.preventDefault();
-  startGame(Number($("seed").value)).catch((error) => showError(error.message));
+  report(startGame(Number($("seed").value)));
 });
-
 $("replay-picker").addEventListener("submit", (event) => {
   event.preventDefault();
-  const name = $("log-select").value;
-  if (name) openReplay(name).catch((error) => showError(error.message));
+  if ($("log-select").value) report(openReplay($("log-select").value));
 });
+$("log-select").addEventListener("change", updateContinuePicked);
+$("continue-picked").addEventListener("click", () => {
+  const log = pickedLog();
+  if (log?.id) report(continueGame(log.id));
+});
+$("continue-last").addEventListener("click", () => report(continueGame(stored("scrapbench.game"))));
 
 $("sell-form").addEventListener("submit", (event) => {
   event.preventDefault();
   const condition = new FormData(event.target).get("condition");
-  sendMove({
-    action: "sell",
-    trader: $("sell-trader").value,
-    item: $("sell-item").value,
-    price: Number($("sell-price").value),
-    condition,
-  });
+  const move = { action: "sell", trader: $("sell-trader").value, item: $("sell-item").value, price: Number($("sell-price").value), condition };
   event.target.reset();
+  sendMove(move);
 });
-
 $("buy-form").addEventListener("submit", (event) => {
   event.preventDefault();
-  sendMove({ action: "buy", trader: $("buy-trader").value, item: $("buy-item").value, price: Number($("buy-price").value) });
+  const move = { action: "buy", trader: $("buy-trader").value, item: $("buy-item").value, price: Number($("buy-price").value) };
   $("buy-price").value = "";
+  sendMove(move);
 });
-
 $("buy-trader").addEventListener("change", () => {
   renderBuyItems();
-  const item = view.snapshot.traders.find((t) => t.key === $("buy-trader").value)?.stock.find((i) => i.id === $("buy-item").value);
+  const item = selectedStockItem();
   if (item) $("buy-price").value = item.asking_price;
 });
-
 $("buy-item").addEventListener("change", () => {
-  const item = view.snapshot.traders.find((t) => t.key === $("buy-trader").value)?.stock.find((i) => i.id === $("buy-item").value);
+  const item = selectedStockItem();
   if (item) $("buy-price").value = item.asking_price;
-  render();
 });
-
-$("sell-item").addEventListener("change", render);
-$("tab-sell").addEventListener("click", () => showTab("sell"));
-$("tab-buy").addEventListener("click", () => showTab("buy"));
-$("build").addEventListener("click", () => sendMove({ action: "build" }));
-$("wait").addEventListener("click", () => sendMove({ action: "wait" }));
 $("swap-form").addEventListener("submit", (event) => {
   event.preventDefault();
   sendMove({ action: "swap", item: $("swap-item").value });
 });
+$("sell-item").addEventListener("change", renderHud);
+$("tab-sell").addEventListener("click", () => showTab("sell"));
+$("tab-buy").addEventListener("click", () => {
+  showTab("buy");
+  const item = selectedStockItem();
+  if (item && !$("buy-price").value) $("buy-price").value = item.asking_price;
+});
+$("build").addEventListener("click", () => sendMove({ action: "build" }));
+$("wait").addEventListener("click", () => sendMove({ action: "wait" }));
+$("result-close").addEventListener("click", () => ($("result").hidden = true));
+$("explain-toggle").addEventListener("change", (event) => setExplainMode(event.target.checked));
 
 $("replay-first").addEventListener("click", () => showStep(0));
 $("replay-prev").addEventListener("click", () => showStep(view.stepIndex - 1));
-$("replay-next").addEventListener("click", () => showStep(view.stepIndex + 1));
+$("replay-next").addEventListener("click", () => stepForward());
 $("replay-last").addEventListener("click", () => showStep(view.steps.length - 1));
-$("replay-exit").addEventListener("click", () => {
-  view.mode = "idle";
-  document.body.classList.remove("replaying");
-  $("board").hidden = $("status").hidden = $("replay-controls").hidden = $("explain-latest").hidden = true;
-  $("empty").hidden = false;
-  offerContinue();
-});
-
-$("log-select").addEventListener("change", updateContinuePicked);
-$("continue-picked").addEventListener("click", () => {
-  const log = pickedLog();
-  if (log && log.id) continueGame(log.id).catch((error) => showError(error.message));
-});
-$("continue-last").addEventListener("click", () => {
-  continueGame(rememberedGame()).catch((error) => showError(error.message));
-});
-
+$("replay-exit").addEventListener("click", exitReplay);
 document.addEventListener("keydown", (event) => {
-  if (view.mode !== "replay") return;
-  if (event.key === "ArrowRight") showStep(view.stepIndex + 1);
+  if (view.mode !== "replay" || event.target.closest("input, select")) return;
+  if (event.key === "ArrowRight") stepForward();
   if (event.key === "ArrowLeft") showStep(view.stepIndex - 1);
 });
 
-$("explain-toggle").addEventListener("change", (event) => setExplainMode(event.target.checked));
-
-setExplainMode(readExplainPreference());
-loadRules().catch((error) => showError(error.message));
-loadLogs().catch((error) => showError(error.message));
+setExplainMode(stored("scrapbench.explain") === "on");
+renderHud();
+report(loadRules());
+report(loadLogs());
 offerContinue();

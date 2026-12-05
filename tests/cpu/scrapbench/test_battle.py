@@ -29,6 +29,15 @@ def test_better_parts_never_lower_the_score():
     assert scores == sorted(scores) and scores[0] < scores[-1]
 
 
+def test_the_shots_replay_the_fight_to_its_end():
+    good, worn = build_tank(_parts("good")), build_tank(_parts("worn"))
+    report = fight(good, worn)
+    assert report.shots[0].by_you and report.tank == good and report.enemy == worn
+    assert all(a.by_you != b.by_you for a, b in zip(report.shots, report.shots[1:], strict=False))
+    assert report.shots[-1].enemy_hp == 0 and report.shots[-1].hp == pytest.approx(report.hp_left, abs=0.01)
+    assert sum(s.damage for s in report.shots if s.by_you) == pytest.approx(worn.hp, abs=report.shots[-1].damage)
+
+
 def test_no_tank_scores_zero():
     report = fight(None, build_tank(_parts("broken")))
     assert report.score == 0.0 and not report.won
