@@ -4,7 +4,7 @@ import pytest
 
 flask = pytest.importorskip("flask")
 
-from scrapbench.web.server import build_app  # noqa: E402
+from scrapbench.web.server import _serve, build_app  # noqa: E402
 
 
 @pytest.fixture
@@ -119,6 +119,17 @@ def test_a_saved_game_is_listed_and_replays_step_by_step(client):
 
 def test_only_listed_log_files_can_be_read(client):
     assert client.get("/api/logs/..%2F..%2Fetc%2Fpasswd").status_code == 404
+
+
+@pytest.mark.parametrize(("lan", "ipv4_host"), [(False, "127.0.0.1"), (True, "0.0.0.0")])
+def test_the_page_answers_other_devices_only_with_lan(tmp_path, lan, ipv4_host):
+    servers = _serve(build_app(tmp_path), 0, lan)
+    try:
+        assert servers[0].server_address[0] == ipv4_host
+        assert all(server.server_address[0] in {ipv4_host, "::1"} for server in servers)
+    finally:
+        for server in servers:
+            server.server_close()
 
 
 if __name__ == "__main__":

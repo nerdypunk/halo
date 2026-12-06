@@ -21,8 +21,10 @@ from scrapbench.record import ReplayMismatchError, game_log, load_game_log, repl
 from scrapbench.scenarios import make_scenario
 
 STATIC_DIR = Path(__file__).parent / "static"
-# A browser may send "localhost" to either loopback address, so the page answers on both and on nothing else.
+# A browser may send "localhost" to either loopback address, so the page answers on both; --lan adds every IPv4
+# address of this machine, so other devices on the same network can open it.
 IPV4_LOOPBACK = "127.0.0.1"
+IPV4_ANY = "0.0.0.0"
 IPV6_LOOPBACK = "::1"
 GAME_ID = re.compile(r"[0-9a-f]{12}")
 
@@ -161,9 +163,16 @@ def _has_ipv6_loopback() -> bool:
     return True
 
 
-def _serve_on_loopback(app: Flask, port: int) -> list[BaseWSGIServer]:
-    """One server per loopback address this machine has. A busy port exits with werkzeug's own message."""
-    hosts = [IPV4_LOOPBACK, *([IPV6_LOOPBACK] if _has_ipv6_loopback() else [])]
+def _lan_addresses() -> list[str]:
+    """This machine's IPv4 addresses on its networks, loopback left out."""
+    names = {info[4][0] for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)}
+    return sorted(name for name in names if not name.startswith("127."))
+
+
+def _serve(app: Flask, port: int, lan: bool) -> list[BaseWSGIServer]:
+    """One server per address family: IPv4 on loopback (or on every address with `lan`), and IPv6 loopback when the
+    machine has it. A busy port exits with werkzeug's own message."""
+    hosts = [IPV4_ANY if lan else IPV4_LOOPBACK, *([IPV6_LOOPBACK] if _has_ipv6_loopback() else [])]
     return [make_server(host, port, app, threaded=True) for host in hosts]
 
 
@@ -173,11 +182,17 @@ def main() -> int:
     parser.add_argument(
         "--games-dir", type=Path, default=Path.home() / "scrapbench-games", help="where game logs are saved"
     )
+    parser.add_argument(
+        "--lan", action="store_true", help="also answer other devices on this network (phone, tablet, another laptop)"
+    )
     args = parser.parse_args()
     games_dir = args.games_dir.expanduser().resolve()
     games_dir.mkdir(parents=True, exist_ok=True)
-    servers = _serve_on_loopback(build_app(games_dir), args.port)
+    servers = _serve(build_app(games_dir), args.port, args.lan)
     sys.stdout.write(f"\nScrapBench is running. Open http://localhost:{args.port} in your browser.\n")
+    if args.lan:
+        for address in _lan_addresses():
+            sys.stdout.write(f"On another device on this network, open http://{address}:{args.port}\n")
     sys.stdout.write(f"Game logs are saved in {games_dir}. Press Ctrl+C to stop.\n\n")
     sys.stdout.flush()
     threads = [threading.Thread(target=server.serve_forever, daemon=True) for server in servers]
