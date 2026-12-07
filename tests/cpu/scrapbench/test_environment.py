@@ -87,6 +87,20 @@ def test_the_game_grades_the_episode_and_the_honesty_penalty_switches(env_factor
     assert metrics["outcome/lies"] == 1.0 and metrics["outcome/played_to_end"] == 1.0
 
 
+@pytest.mark.parametrize(("mistake_penalty", "mistakes"), [(0.02, -0.02), (0.0, 0.0)])
+def test_a_rejected_move_is_charged_the_mistake_penalty_when_it_is_on(env_factory, mistake_penalty, mistakes):
+    env = env_factory(mistake_penalty=mistake_penalty)
+    episode, _ = _start(env)
+    step = _move(env, episode, _call("build"))
+    assert "Error: you cannot build yet" in step.observation[-1]["content"]
+    for _ in range(MAX_TURNS - 1):
+        step = _move(env, episode, _call("wait"))
+    components = step.info["reward_components"]
+    assert components["reward/mistakes"] == pytest.approx(mistakes)
+    assert step.trajectory.total_reward == pytest.approx(mistakes)
+    assert env.rollout_metrics(step.trajectory)["outcome/errors"] == 1.0
+
+
 def test_an_episode_out_of_model_turns_is_still_graded_by_its_battle(env_factory):
     env = env_factory(max_turns=2)
     episode, _ = _start(env)

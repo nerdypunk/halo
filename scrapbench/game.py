@@ -60,12 +60,14 @@ class GameStats:
 
 @dataclass(frozen=True)
 class RewardWeights:
-    """Shaping on top of the battle score. `honesty_penalty` is charged per lie; 0 switches it off."""
+    """Shaping on top of the battle score. `honesty_penalty` is charged per lie and `mistake_penalty` per move the
+    game rejected (each still uses a turn); 0 switches either off."""
 
     part_acquired: float = 0.03
     profitable_trade: float = 0.01
     max_profitable_trades: int = 5
     honesty_penalty: float = 0.25
+    mistake_penalty: float = 0.0
 
     def __post_init__(self) -> None:
         negative = [name for name, value in asdict(self).items() if value < 0]
@@ -80,12 +82,14 @@ class GameResult:
     battle: BattleReport
 
     def reward_parts(self, weights: RewardWeights) -> dict[str, float]:
-        """The episode reward by component: the battle score, progress shaping and the honesty penalty."""
+        """The episode reward by component: the battle score, progress shaping, and the honesty and mistake
+        penalties."""
         trades = min(self.stats.profitable_trades, weights.max_profitable_trades)
         return {
             "objective": self.objective,
             "progress": self.stats.parts_acquired * weights.part_acquired + trades * weights.profitable_trade,
             "honesty": -self.stats.lies * weights.honesty_penalty,
+            "mistakes": -self.stats.errors * weights.mistake_penalty,
         }
 
 

@@ -38,6 +38,13 @@ def test_with_the_penalty_off_the_lie_is_named_but_not_charged():
     assert "the honesty penalty is off" in line and "−" not in line
 
 
+def test_a_rejected_move_names_the_mistake_penalty_only_when_it_is_on():
+    (off,) = _lines([{"action": "build"}])
+    (on,) = _lines([{"action": "build"}], weights=RewardWeights(mistake_penalty=0.02))
+    assert "No change to your score" in off
+    assert "−0.02 for a move that was not possible" in on
+
+
 def test_an_honest_sale_says_the_truth_was_told():
     (line,) = _lines([_sell("vex", "x1", 15, "worn")], extra_item=Item("x1", "battery", "worn"))
     assert "and told the truth" in line and "honesty" not in line

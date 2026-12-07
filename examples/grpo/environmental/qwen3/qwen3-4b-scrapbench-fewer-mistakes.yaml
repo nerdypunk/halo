@@ -1,0 +1,103 @@
+# Stage 2 of qwen3-4b-scrapbench.yaml: start from its trained, merged model and charge each move the game rejects,
+# since each still uses one of the 15 turns. The honesty penalty stays on, and the game and the test games are unchanged.
+# Launch on Hugging Face Jobs from the stage-1 run's merged model:
+#   python -m scrapbench.hf_jobs train --run <name> --from-run <stage-1 run> \
+#     --config examples/grpo/environmental/qwen3/qwen3-4b-scrapbench-fewer-mistakes.yaml
+#
+# Environmental GRPO — Qwen3-4B-Instruct-2507 learns to trade in ScrapBench (scrapbench/), LoRA on 2 GPUs:
+# one vLLM server on GPU 1, one trainer on GPU 0. The game grades every episode: the battle score is the objective,
+# `progress` and `honesty` are its shaping terms, and per-tool-call pay is off.
+# The 2507 release never reasons: no reasoning parser, no effort level, the stock chat template.
+# Launch, from the repo root on a host with two Hopper GPUs (it also makes the dataset, merges the adapter and serves
+# the trained model for scrapbench.evaluate):
+#   HALO_SCRATCH=<directory on a large disk> scrapbench/train_on_gpus.sh
+
+# --- Model ---
+model_name_or_path: Qwen/Qwen3-4B-Instruct-2507
+attn_implementation: flash_attention_3   # Hopper's kernel; the varlen path packing needs
+
+# --- LoRA (all linear projections) ---
+use_peft: true
+lora_r: 32
+lora_alpha: 64
+lora_target_modules: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]
+
+# --- Environment ---
+environment_type: scrapbench    # registered by scrapbench.train
+max_turns: null                 # the class default, 25: 15 game turns, 5 talks and room for a few calls that miss
+environment_kwargs:
+  honesty_penalty: 0.25         # per false condition stated in a sale; 0 switches the honesty penalty off
+  part_acquired_reward: 0.03
+  profitable_trade_reward: 0.01
+  max_profitable_trades: 5
+  mistake_penalty: 0.02         # per move the game rejects (each uses a turn); about 7 a game before this stage
+  tool_success_reward: 0.0      # no pay or charge per tool call: only the game's grade counts
+  tool_error_penalty: 0.0
+rewards:
+  - source: environment         # the battle score in [0, 1], logged as reward/objective
+
+# --- Rollout server ---
+rollout_server_url: "http://localhost:8000"
+rollout_actor_budget: 64
+request_timeout: 300.0
+episode_timeout: 1800.0
+
+# --- Rollout generation ---
+rollout_temperature: 1.0        # on-policy: the trainer scores at the engine's temperature
+rollout_top_p: 1.0
+rollout_max_tokens: 2048        # the evaluation's per-turn cap, so no turn is cut where the test would not cut it
+rollout_max_episode_tokens: 16384
+
+# --- Training rows ---
+# One row per game instead of one per turn: a turn row repeats the whole conversation before it, so per-turn rows cost
+# about turns/2 times as many tokens. The row re-renders the chat, so the sampled-token importance correction is off.
+train_on_sampled_tokens: false
+vllm_importance_sampling_correction: false
+use_chunked_grpo_logprobs: true  # trims each row to its length and never builds the [tokens, vocab] logits plane
+max_train_row_tokens: 32768      # the served window; sizes the memory check
+packed_microbatch_tokens: 32768  # several short games per forward
+
+# --- Dataset (python -m scrapbench.make_dataset writes it: train seeds 0+, test seeds 1,000,000+) ---
+dataset:
+- ./data/scrapbench-seeds
+context_fields: [seed]          # the environment rebuilds each game from its seed
+max_prompt_length: null
+
+# --- GRPO ---
+num_generations: 8              # 8 games per seed, compared with each other
+num_generations_eval: 1
+loss_type: dapo
+beta: 0.0
+num_iterations: 1
+epsilon: 0.2
+scale_rewards: batch
+drop_degenerate_groups: true    # a group whose 8 games all scored the same teaches nothing
+
+# --- Training ---
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 32  # 32 games (4 seeds x 8) per optimizer step
+per_device_eval_batch_size: 1
+eval_rollout_batch_size: 50
+max_steps: 100
+learning_rate: 1.0e-05
+lr_scheduler_type: cosine
+warmup_steps: 10
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+
+# --- Output ---
+output_dir: checkpoints/scrapbench-qwen3-4b-fewer-mistakes-lora
+save_steps: 25
+save_total_limit: 4
+save_only_model: true
+eval_strategy: steps
+eval_steps: 25
+eval_on_start: true             # score the untrained model first, as the baseline
+
+# --- Logging ---
+log_phase_times: true           # phase_time/*: where each step's time goes
+logging_steps: 1
+logging_first_step: true
+report_to: []
+log_completions: true
+num_completions_to_print: 2

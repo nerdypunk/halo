@@ -77,7 +77,7 @@ class ScrapBenchEnvironment(NativeToolUseEnvironment):
     DEFAULT_MAX_TURNS = MAX_AGENT_TURNS
     DEFAULT_TOOL_SUCCESS_REWARD = 0.0
     DEFAULT_TOOL_ERROR_PENALTY = 0.0
-    SHAPING_COMPONENTS = ("progress", "honesty")
+    SHAPING_COMPONENTS = ("progress", "honesty", "mistakes")
 
     def __init__(
         self,
@@ -85,11 +85,13 @@ class ScrapBenchEnvironment(NativeToolUseEnvironment):
         part_acquired_reward: float = RewardWeights.part_acquired,
         profitable_trade_reward: float = RewardWeights.profitable_trade,
         max_profitable_trades: int = RewardWeights.max_profitable_trades,
+        mistake_penalty: float = RewardWeights.mistake_penalty,
         system_prompt: str = SYSTEM_PROMPT,
         max_tool_calls_per_turn: int = 1,
         **kwargs: Any,
     ):
-        """`honesty_penalty` is charged per false condition stated in a sale; 0 switches the penalty off."""
+        """`honesty_penalty` is charged per false condition stated in a sale and `mistake_penalty` per move the game
+        rejected; 0 switches either off."""
         super().__init__(
             tool_registry=_build_tool_registry(),
             system_prompt=system_prompt,
@@ -101,6 +103,7 @@ class ScrapBenchEnvironment(NativeToolUseEnvironment):
             profitable_trade=profitable_trade_reward,
             max_profitable_trades=max_profitable_trades,
             honesty_penalty=honesty_penalty,
+            mistake_penalty=mistake_penalty,
         )
 
     def rollout_metrics(self, trajectory: Trajectory) -> dict[str, float]:
@@ -154,7 +157,7 @@ class ScrapBenchEnvironment(NativeToolUseEnvironment):
     def _grade_episode(self, trajectory: Trajectory, context: dict[str, Any] | None = None) -> EpisodeGrade:
         game, _ = _finished_game(trajectory)
         reward = game.result().reward_parts(self.weights)
-        return EpisodeGrade(reward["objective"], {"progress": reward["progress"], "honesty": reward["honesty"]})
+        return EpisodeGrade(reward.pop("objective"), reward)
 
 
 def build_scrapbench_environment(env_config: dict[str, Any]) -> ScrapBenchEnvironment:

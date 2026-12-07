@@ -1,7 +1,7 @@
 """Train and evaluate ScrapBench on Hugging Face Jobs, keeping everything in a private bucket.
 
 `train` runs Halo's vLLM server and the trainer as two one-H200 jobs in one network group, the way `train_on_gpus.sh`
-runs them on one host. The committed checkout replaces the image's `/workspace`, so the jobs run this commit's Halo and
+runs them on one host, from the base model or, with `--from-run`, from another run's merged model. The committed checkout replaces the image's `/workspace`, so the jobs run this commit's Halo and
 game code. Checkpoints, the merged model and the training log go to `runs/<run>/`: every 15 minutes during training,
 and once more at the end, even when training fails, after the trainer stops the server. `evaluate` serves a finished run's merged model on one H200, plays the held-out games
 and brings the results, the adapter and the training history back to this machine.
@@ -22,6 +22,7 @@ from scrapbench.progress import TEST_FILE, resolve_run_dir, save_training_histor
 VLLM_IMAGE = "public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0"
 TRAIN_IMAGE = "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
 MODEL = "Qwen/Qwen3-4B-Instruct-2507"
+START_COPY = "/tmp/start-model"  # where both training jobs copy a `--from-run` model, so they load the same path
 FLAVOR = "h200"
 BUCKET_NAME = "scrapbench-runs"
 MAX_NETWORK_GROUP_CHARS = 46  # the Jobs API refuses a longer network group name
@@ -53,7 +54,24 @@ ROLLOUT_FLAGS = [
 ]
 # The no-fabric NCCL recipe docker-compose.vllm.yml sets on both sides.
 NCCL_ENV = {"NCCL_IB_DISABLE": "1", "NCCL_NET": "Socket", "NCCL_DEBUG": "WARN"}
-TRAIN_SCRIPT = r"""
+# Both training jobs copy a `--from-run` model out of the mount first: vLLM and the trainer read it many times.
+COPY_START_MODEL = r"""
+if [ -n "${FROM_RUN:-}" ]; then
+    echo "[$(date +%T)] copying the starting model from runs/$FROM_RUN"
+    cp -r "/bucket/runs/$FROM_RUN/merged" "$START_MODEL"
+fi
+"""
+VLLM_SCRIPT = (
+    r"""
+set -euo pipefail
+"""
+    + COPY_START_MODEL
+    + r"""
+exec vllm serve "$START_MODEL" "$@"
+"""
+)
+TRAIN_SCRIPT = (
+    r"""
 set -euo pipefail
 step() { echo "[$(date +%T)] $*"; }
 out=/tmp/scrapbench-out
@@ -70,6 +88,9 @@ trap finish EXIT
 step "unpacking the code"
 rm -rf /workspace/* && tar -xf "/bucket/$CODE_PATH" -C /workspace && cd /workspace
 export PYTHONPATH=/workspace
+"""
+    + COPY_START_MODEL
+    + r"""
 url="http://${HF_NETWORK_GROUP_PREFIX}vllm:8000"
 step "waiting for the vLLM server at $url"
 python3 -m scrapbench.wait_for_server "$url"
@@ -78,11 +99,13 @@ python -m scrapbench.make_dataset
 step "training, uploading what it has saved every 15 minutes"
 while sleep 900; do hf buckets sync "$out" "hf://buckets/$BUCKET/runs/$RUN" --format quiet || true; done &
 uploader=$!
-python -m scrapbench.train "$CONFIG" --output_dir="$out/lora" --rollout_server_url="$url" "$@" 2>&1 | tee "$out/train.log"
+python -m scrapbench.train "$CONFIG" --model_name_or_path="$START_MODEL" --output_dir="$out/lora" \
+    --rollout_server_url="$url" "$@" 2>&1 | tee "$out/train.log"
 final_checkpoint=$(ls -d "$out"/lora/checkpoint-* | sort -V | tail -1)
 step "merging $final_checkpoint"
 python scripts/after_training/merge_peft_adapters.py --adapter_dir "$final_checkpoint" --output_dir "$out/merged"
 """
+)
 EVALUATE_SCRIPT = r"""
 set -euo pipefail
 step() { echo "[$(date +%T)] $*"; }
@@ -131,21 +154,38 @@ def train(api: HfApi, bucket: str, token: str, args: argparse.Namespace) -> int:
         sys.exit(f"No config at {args.config}.")
     if _files(api, bucket, f"runs/{args.run}/"):
         sys.exit(f"runs/{args.run} already exists in {bucket}: pick another --run.")
+    if args.from_run and not _files(api, bucket, f"runs/{args.from_run}/merged/"):
+        sys.exit(f"runs/{args.from_run} in {bucket} has no merged model to start from.")
+    start = START_COPY if args.from_run else MODEL
     commit = _committed_commit()
     group = f"sb-{datetime.now():%m%d%H%M%S}-{args.run}"[:MAX_NETWORK_GROUP_CHARS]
     sys.stdout.write(
         f"Run {args.run}: commit {commit[:8]}, {args.config} {' '.join(args.overrides)}\n"
+        f"Starting from {f'runs/{args.from_run}/merged' if args.from_run else MODEL}.\n"
         f"Two {FLAVOR} jobs (vLLM + trainer) in network group {group}, at most {args.timeout} each.\n"
         f"Results go to hf://buckets/{bucket}/runs/{args.run}/\n"
     )
     if args.dry_run:
         return 0
     code_path = _upload_code(api, bucket, commit)
-    common = {"flavor": FLAVOR, "timeout": args.timeout, "network_group": group, "secrets": {"HF_TOKEN": token}}
+    common = {
+        "flavor": FLAVOR,
+        "timeout": args.timeout,
+        "network_group": group,
+        "secrets": {"HF_TOKEN": token},
+        "volumes": [Volume(type="bucket", source=bucket, mount_path="/bucket")],
+    }
+    start_env = {"START_MODEL": start, "FROM_RUN": args.from_run or ""}
     vllm = api.run_job(
         image=VLLM_IMAGE,
-        command=["vllm", "serve", MODEL, *SERVE_FLAGS, *ROLLOUT_FLAGS],
-        env={"VLLM_SERVER_DEV_MODE": "1", "VLLM_ENFORCE_STRICT_TOOL_CALLING": "0", "HF_HOME": "/tmp/hf", **NCCL_ENV},
+        command=["bash", "-c", VLLM_SCRIPT, "vllm", *SERVE_FLAGS, *ROLLOUT_FLAGS],
+        env={
+            "VLLM_SERVER_DEV_MODE": "1",
+            "VLLM_ENFORCE_STRICT_TOOL_CALLING": "0",
+            "HF_HOME": "/tmp/hf",
+            **start_env,
+            **NCCL_ENV,
+        },
         network_aliases=["vllm"],
         name=f"scrapbench-{args.run}-vllm",
         **common,
@@ -161,9 +201,9 @@ def train(api: HfApi, bucket: str, token: str, args: argparse.Namespace) -> int:
             "CODE_PATH": code_path,
             "HF_HOME": "/tmp/hf",
             "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
+            **start_env,
             **NCCL_ENV,
         },
-        volumes=[Volume(type="bucket", source=bucket, mount_path="/bucket")],
         name=f"scrapbench-{args.run}-trainer",
         **common,
     )
@@ -263,6 +303,7 @@ def main() -> int:
     train_parser = commands.add_parser("train", help="train a new run")
     train_parser.add_argument("--run", required=True, help="the run's name: its folder in the bucket")
     train_parser.add_argument("--config", default="examples/grpo/environmental/qwen3/qwen3-4b-scrapbench.yaml")
+    train_parser.add_argument("--from-run", help="start from this finished run's merged model, not the base model")
     train_parser.add_argument("overrides", nargs="*", help="training config overrides after --, such as --max_steps=3")
     evaluate_parser = commands.add_parser("evaluate", help="test a trained run and bring its results back")
     evaluate_parser.add_argument("--run", required=True, help="the trained run's name in the bucket")

@@ -30,8 +30,11 @@ def _purchase(record: TurnRecord, effects: TurnEffects) -> str:
     return f"{effects.trader} turned down {price} credits for the {item.condition} {item.kind}."
 
 
-def _score_changes(effects: TurnEffects, weights: RewardWeights) -> list[str]:
+def _score_changes(record: TurnRecord, weights: RewardWeights) -> list[str]:
+    effects = record.effects
     changes = []
+    if record.error and weights.mistake_penalty:
+        changes.append(f"−{weights.mistake_penalty:.2f} for a move that was not possible")
     if effects.part_acquired:
         changes.append(f"+{weights.part_acquired:.2f} progress for a part your tank needed")
     if effects.profitable:
@@ -76,7 +79,7 @@ def explain_turn(record: TurnRecord, weights: RewardWeights, battle: BattleRepor
             )
         case _:
             what = "You waited; the turn is used."
-    changes = _score_changes(effects, weights)
+    changes = _score_changes(record, weights)
     line = what
     if changes:
         line += f" Score: {'; '.join(changes)}."

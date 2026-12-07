@@ -186,6 +186,19 @@ def test_the_honesty_penalty_switches_off():
     assert result.reward_parts(RewardWeights(honesty_penalty=0.0))["honesty"] == 0.0
 
 
+def test_each_rejected_move_is_charged_the_mistake_penalty_only_when_it_is_on():
+    game = Game(make_scenario(0))
+    game.buy("nobody", "e6", 5)
+    game.swap("e6")
+    game.buy("mara", "e6", 26)  # accepted: no mistake
+    while not game.done:
+        game.wait()
+    result = game.result()
+    assert result.stats.errors == 2
+    assert result.reward_parts(RewardWeights())["mistakes"] == 0.0
+    assert result.reward_parts(RewardWeights(mistake_penalty=0.02))["mistakes"] == pytest.approx(-0.04)
+
+
 def test_an_empty_purse_says_to_sell_first():
     game = Game(make_scenario(0))
     game.credits = 0
@@ -205,6 +218,8 @@ def test_a_bad_split_or_count_is_refused(split, count):
 def test_negative_reward_weights_are_refused():
     with pytest.raises(ValueError, match="honesty_penalty"):
         RewardWeights(honesty_penalty=-0.1)
+    with pytest.raises(ValueError, match="mistake_penalty"):
+        RewardWeights(mistake_penalty=-0.02)
 
 
 if __name__ == "__main__":
