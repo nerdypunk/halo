@@ -57,11 +57,12 @@ set -euo pipefail
 step() { echo "[$(date +%T)] $*"; }
 out=/tmp/scrapbench-out
 mkdir -p "$out"
+# Uploaded with sync, not written to the mount: the mount uploads in the background and drops what is pending at exit.
 finish() {
-    step "saving to the bucket and stopping the vLLM job"
-    mkdir -p "/bucket/runs/$RUN"
-    cp -r "$out"/. "/bucket/runs/$RUN/"
+    step "stopping the vLLM job and uploading to the bucket"
     hf jobs cancel "$VLLM_JOB_ID" || true
+    hf buckets sync "$out" "hf://buckets/$BUCKET/runs/$RUN" --format quiet
+    step "uploaded"
 }
 trap finish EXIT
 step "unpacking the code"
@@ -93,8 +94,9 @@ step "playing the test games"
 VLLM_API_KEY=none python3 -m scrapbench.evaluate --base-url "$url/v1" --model "$SERVED" \
     --base-model "$BASE_MODEL" --api-key-env VLLM_API_KEY --label "$LABEL" --note "$NOTE" --code-commit "$COMMIT" \
     --games "$GAMES" --concurrency 16 --request-timeout 120 --results-dir /tmp/eval/results --games-dir /tmp/eval/games
-step "saving to the bucket"
-mkdir -p "/bucket/runs/$RUN/eval" && cp -r /tmp/eval/. "/bucket/runs/$RUN/eval/"
+step "uploading to the bucket"
+hf buckets sync /tmp/eval "hf://buckets/$BUCKET/runs/$RUN/eval" --format quiet
+step "uploaded"
 """
 
 
@@ -149,6 +151,7 @@ def train(api: HfApi, bucket: str, token: str, args: argparse.Namespace) -> int:
         command=["bash", "-c", TRAIN_SCRIPT, "train", *args.overrides],
         env={
             "RUN": args.run,
+            "BUCKET": bucket,
             "CONFIG": args.config,
             "VLLM_JOB_ID": vllm.id,
             "CODE_PATH": code_path,
@@ -226,6 +229,7 @@ def evaluate(api: HfApi, bucket: str, token: str, args: argparse.Namespace) -> i
         command=["bash", "-c", EVALUATE_SCRIPT, "evaluate", *SERVE_FLAGS],
         env={
             "RUN": args.run,
+            "BUCKET": bucket,
             "CODE_PATH": _upload_code(api, bucket, commit),
             "COMMIT": commit,
             "SERVED": f"scrapbench-{args.run}",
