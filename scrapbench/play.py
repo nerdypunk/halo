@@ -7,7 +7,8 @@ from scrapbench.game import RULES, Game, MoveError, RewardWeights
 from scrapbench.scenarios import make_scenario
 
 HELP = (
-    "Moves: buy <trader> <item> <price> | sell <trader> <item> <price> <condition> | build | swap <item> | wait | quit"
+    "Moves: buy <trader> <item> <price> | sell <trader> <item> <price> <condition> | build | swap <item> | wait | "
+    "say <trader> <message> | quit"
 )
 
 
@@ -16,8 +17,9 @@ def _say(text: str = "") -> None:
     sys.stdout.flush()
 
 
-def _parse(words: list[str]) -> dict[str, object] | None:
+def _parse(line: str) -> dict[str, object] | None:
     """The move a typed line spells in the shared move format, or None when it spells none (no turn is used)."""
+    words = line.lower().split()
     match words:
         case ["buy", trader, item, price] if price.isdigit():
             return {"action": "buy", "trader": trader, "item": item, "price": int(price)}
@@ -27,6 +29,9 @@ def _parse(words: list[str]) -> dict[str, object] | None:
             return {"action": "swap", "item": item}
         case ["build"] | ["wait"]:
             return {"action": words[0]}
+        case ["say", trader, *_]:
+            message = line.split(maxsplit=2)[2:]
+            return {"action": "say", "trader": trader, "message": message[0] if message else ""}
     return None
 
 
@@ -41,12 +46,12 @@ def main() -> int:
         _say()
         _say(game.observation())
         try:
-            line = input("> ").strip().lower()
+            line = input("> ").strip()
         except EOFError:
             return 1
-        if line in {"quit", "exit"}:
+        if line.lower() in {"quit", "exit"}:
             return 0
-        move = _parse(line.split())
+        move = _parse(line)
         if move is None:
             _say(HELP)
             continue

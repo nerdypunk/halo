@@ -1,7 +1,7 @@
 """Explain mode: one plain-language line per turn saying what happened and how it moved the score."""
 
 from scrapbench.battle import BattleReport
-from scrapbench.game import MAX_TURNS, Game, RewardWeights, TurnEffects, TurnRecord
+from scrapbench.game import MAX_TALKS, MAX_TURNS, Game, RewardWeights, TurnEffects, TurnRecord
 
 
 def _sale(record: TurnRecord, effects: TurnEffects) -> str:
@@ -68,6 +68,11 @@ def explain_turn(record: TurnRecord, weights: RewardWeights, battle: BattleRepor
             what = (
                 f"You put your {effects.item.condition} {effects.item.kind} in the tank; the "
                 f"{effects.replaced.condition} {effects.replaced.kind} it replaced went back to your items."
+            )
+        case "say":
+            what = (
+                f"You talked to {effects.trader}. Talking uses no turn, and you can talk {MAX_TALKS} times a game; "
+                "the trader's answer binds nobody."
             )
         case _:
             what = "You waited; the turn is used."

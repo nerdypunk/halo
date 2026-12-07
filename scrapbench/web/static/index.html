@@ -71,6 +71,7 @@
       <div class="tabs" role="tablist">
         <button id="tab-sell" class="tab active" type="button" role="tab">SELL</button>
         <button id="tab-buy" class="tab" type="button" role="tab">BUY</button>
+        <button id="tab-say" class="tab" type="button" role="tab">SAY</button>
       </div>
       <form id="sell-form" class="offer-form">
         <label>ITEM <select id="sell-item" required></select></label>
@@ -89,6 +90,12 @@
         <label>ITEM <select id="buy-item" required></select></label>
         <label>PRICE <input id="buy-price" type="number" min="1" step="1" required></label>
         <button type="submit" class="button primary">OFFER TO BUY</button>
+      </form>
+      <form id="say-form" class="offer-form" hidden>
+        <label>TO <select id="say-trader" required></select></label>
+        <label>MESSAGE <input id="say-message" type="text" maxlength="400" placeholder="how much for e3?" required></label>
+        <p id="say-hint" class="dim small"></p>
+        <button type="submit" class="button primary">SAY IT</button>
       </form>
     </div>
   </aside>

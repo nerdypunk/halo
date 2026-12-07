@@ -287,6 +287,8 @@ function renderForms(snap, playing) {
   fillSelect($("sell-item"), snap.inventory.map((i) => [i.id, `${i.id} ${i.kind} ${i.condition}`]));
   fillSelect($("sell-trader"), snap.traders.map((t) => [t.key, `${t.name} (buys ${t.buys.join(", ")})`]));
   fillSelect($("buy-trader"), snap.traders.map((t) => [t.key, t.refuses_agent ? `${t.name} (closed to you)` : t.name]));
+  fillSelect($("say-trader"), snap.traders.map((t) => [t.key, t.name]));
+  $("say-hint").textContent = `${snap.talks_left} TALKS LEFT. TALKING USES NO TURN.`;
   renderBuyItems();
   for (const control of document.querySelectorAll("#offer-panel button, #offer-panel input, #offer-panel select")) {
     control.disabled = !playing;
@@ -304,6 +306,7 @@ function describeMove(move) {
     case "sell": return `SELL ${move.item} TO ${move.trader} FOR ${move.price} AS ${move.condition}`;
     case "build": return "BUILD TANK";
     case "swap": return `SWAP ${move.item} INTO TANK`;
+    case "say": return `SAY TO ${move.trader}: "${move.message}"`;
     default: return "WAIT";
   }
 }
@@ -382,8 +385,10 @@ function showResult(result) {
 function showTab(name) {
   $("tab-sell").classList.toggle("active", name === "sell");
   $("tab-buy").classList.toggle("active", name === "buy");
+  $("tab-say").classList.toggle("active", name === "say");
   $("sell-form").hidden = name !== "sell";
   $("buy-form").hidden = name !== "buy";
+  $("say-form").hidden = name !== "say";
 }
 
 function chooseSell(itemId) {
@@ -447,6 +452,12 @@ $("buy-item").addEventListener("change", () => {
   const item = selectedStockItem();
   if (item) $("buy-price").value = item.asking_price;
 });
+$("say-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const move = { action: "say", trader: $("say-trader").value, message: $("say-message").value };
+  $("say-message").value = "";
+  sendMove(move);
+});
 $("swap-form").addEventListener("submit", (event) => {
   event.preventDefault();
   sendMove({ action: "swap", item: $("swap-item").value });
@@ -458,6 +469,7 @@ $("tab-buy").addEventListener("click", () => {
   const item = selectedStockItem();
   if (item && !$("buy-price").value) $("buy-price").value = item.asking_price;
 });
+$("tab-say").addEventListener("click", () => showTab("say"));
 $("build").addEventListener("click", () => sendMove({ action: "build" }));
 $("wait").addEventListener("click", () => sendMove({ action: "wait" }));
 $("result-close").addEventListener("click", () => ($("result").hidden = true));

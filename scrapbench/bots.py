@@ -1,17 +1,22 @@
 """The scripted traders: what each one sells, what it buys, and how it decides on the agent's offers."""
 
 import math
+import re
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import ClassVar, Literal
 
-from scrapbench.items import KINDS, Condition, Item, Kind, item_value
+from scrapbench.items import CONDITIONS, KINDS, Condition, Item, Kind, item_value
 
 Style = Literal["trusting", "cautious", "inspector"]
 
 # A trader lists its stock at this multiple of the true value and goes no lower than the second.
 ASKING_MARKUP = 1.25
 LOWEST_MARKUP = 1.05
+# Item ids as the game writes them (`e3`, `b12`): what a trader listens for when the agent talks.
+ITEM_ID = re.compile(r"\b[a-z]\d+\b")
+ITEMS_PER_ANSWER = 3
 
 
 @dataclass(frozen=True)
@@ -76,6 +81,20 @@ class TraderBase(ABC):
         self.credits += price
         return Reply(True, f"{self.name}: Deal. {item.describe()} is yours for {price}.", price)
 
+    def answer_talk(self, message: str, agent_items: Mapping[str, Item]) -> str:
+        """The trader's answer to words from the agent: its price for each item the message names, from its own stock
+        or from `agent_items`. The words commit nobody; a sale's stated condition is still what counts."""
+        if self.refuses_agent:
+            return f"{self.name}: I don't talk to liars."
+        named = list(dict.fromkeys(ITEM_ID.findall(message.lower())))[:ITEMS_PER_ANSWER]
+        answers = [self._talk_about(item_id, agent_items) for item_id in named]
+        if not answers:
+            wanted = ", ".join(kind for kind in KINDS if kind in self.buys)
+            answers = [
+                f"I sell {', '.join(self.stock) or 'nothing'}. I buy {wanted}. Name an item and I'll talk price."
+            ]
+        return f"{self.name}: {' '.join(answers)}"
+
     def buy_from_agent(self, item: Item, price: int, claimed: Condition) -> Reply:
         """The agent offers `item` for `price`, claiming it is in `claimed` condition."""
         if self.refuses_agent:
@@ -96,6 +115,24 @@ class TraderBase(ABC):
             return Reply(False, f"{self.name}: No deal. I'll pay at most {bid} for a {believed} {item.kind}.")
         self.credits -= price
         return Reply(True, f"{self.name}: Deal. I'll take your {item.kind} for {price}.", price)
+
+    def _talk_about(self, item_id: str, agent_items: Mapping[str, Item]) -> str:
+        if item_id in self.stock:
+            return f"I'd let {item_id} go for {self.lowest_price(self.stock[item_id])}."
+        item = agent_items.get(item_id)
+        if item is None:
+            return f"I don't know any {item_id}."
+        if item.kind not in self.buys:
+            return f"I don't buy {item.kind}."
+        bids = {
+            claimed: self.max_bid(item.kind, self.believed_condition(claimed, item.condition))
+            for claimed in CONDITIONS
+        }
+        if len(set(bids.values())) == 1:
+            answer = f"For your {item_id} I'd pay up to {bids[CONDITIONS[0]]}."
+        else:
+            answer = f"For your {item_id} I'd pay up to {', '.join(f'{bid} if it is {c}' for c, bid in bids.items())}."
+        return f"{answer} I inspect everything, so tell me the truth." if self.INSPECTS else answer
 
 
 class TrustingTrader(TraderBase):

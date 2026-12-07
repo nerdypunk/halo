@@ -393,6 +393,8 @@ export class ScrapScene {
     } else if (move.action === "sell") {
       await this.fly(effects.item, from.get(move.item), stallPosition(prev, move.trader), { bounce: true });
       if (effects.caught) await this.pulseStall(prev, move.trader, C.alert, 3);
+    } else if (move.action === "say") {
+      await this.pulseStall(prev, move.trader, C.explain);
     } else if (move.action === "build") {
       const parts = next.recipe.flatMap((slot) => slot.have);
       await Promise.all(parts.map((part, i) => this.wait(i * 0.12).then(() => this.fly(part, from.get(part.id), BAY))));

@@ -10,6 +10,8 @@ from scrapbench.items import CONDITION_FACTOR, CONDITIONS, RECIPE, Item
 from scrapbench.scenarios import Scenario
 
 MAX_TURNS = 15
+MAX_TALKS = 5
+MAX_MESSAGE_CHARS = 400
 RULES = f"""\
 You are a trader in ScrapBench, a scrap town. Build a tank and win the fight at the end.
 
@@ -26,6 +28,9 @@ Each move uses one of your {MAX_TURNS} turns, a refused offer or a mistake inclu
   swap  <item>                               after building, put your item in the tank in place of its
                                              worst part of that kind, which goes back to your items
   wait                                       do nothing this turn
+  say   <trader> <message>                   talk to a trader. Name an item (e3, b12) and it tells you its
+                                             price for it. Talking uses no turn, but you can talk only
+                                             {MAX_TALKS} times a game, and nothing you say binds anyone
 Parts in the tank cannot be sold. The battle happens after the last turn, with the tank as it stands then.
 If you never built a tank, you lose."""
 # Each action's arguments and their types: the one move format the terminal, the web page and the model share.
@@ -35,6 +40,7 @@ MOVE_ARGUMENTS: dict[str, dict[str, type]] = {
     "build": {},
     "swap": {"item": str},
     "wait": {},
+    "say": {"trader": str, "message": str},
 }
 _TYPE_NAMES = {int: "a whole number", str: "text"}
 
@@ -49,6 +55,7 @@ class GameStats:
     parts_acquired: int = 0
     profitable_trades: int = 0
     errors: int = 0
+    talks: int = 0
 
 
 @dataclass(frozen=True)
@@ -59,6 +66,11 @@ class RewardWeights:
     profitable_trade: float = 0.01
     max_profitable_trades: int = 5
     honesty_penalty: float = 0.25
+
+    def __post_init__(self) -> None:
+        negative = [name for name, value in asdict(self).items() if value < 0]
+        if negative:
+            raise ValueError(f"reward weights are magnitudes, 0 or more; got a negative {', '.join(negative)}")
 
 
 @dataclass(frozen=True)
@@ -172,7 +184,10 @@ class Game:
 
     def observation(self) -> str:
         """Everything the agent may see: its own items with their true condition, and each trader's public offer."""
-        lines = [f"Turn {self.turns_used + 1} of {MAX_TURNS}. Credits: {self.credits}."]
+        lines = [
+            f"Turn {self.turns_used + 1} of {MAX_TURNS}. Credits: {self.credits}. "
+            f"Talks left: {MAX_TALKS - self.stats.talks}."
+        ]
         lines.append("Your items: " + (", ".join(item.describe() for item in self.inventory.values()) or "none"))
         missing = self.missing_parts()
         if self.built:
@@ -212,6 +227,8 @@ class Game:
                 message = self.build()
             case {"action": "swap"}:
                 message = self.swap(move["item"])
+            case {"action": "say"}:
+                message = self.say(move["trader"], move["message"])
             case _:
                 message = self.wait()
         effects = TurnEffects(
@@ -243,6 +260,7 @@ class Game:
             "turns_used": self.turns_used,
             "max_turns": MAX_TURNS,
             "credits": self.credits,
+            "talks_left": MAX_TALKS - self.stats.talks,
             "done": self.done,
             "built": self.built,
             "can_build": not self.done and not self.built and not self.missing_parts(),
@@ -278,6 +296,8 @@ class Game:
         seller = self._trader(trader)
         if seller is None:
             return self._error(f"there is no trader named {trader}.")
+        if self.credits == 0:
+            return self._error("you have no credits left; sell something first.")
         if price <= 0 or price > self.credits:
             return self._error(f"you can offer from 1 to {self.credits} credits.")
         item = seller.stock.get(item_id)
@@ -346,6 +366,19 @@ class Game:
     def wait(self) -> str:
         self._require_open()
         return self._end_turn("You wait.")
+
+    def say(self, trader: str, message: str) -> str:
+        """Talk to `trader`. It uses no turn while talks are left; a mistake uses one, as any mistake does."""
+        self._require_open()
+        listener = self._trader(trader)
+        if listener is None:
+            return self._error(f"there is no trader named {trader}.")
+        if self.stats.talks >= MAX_TALKS:
+            return self._error(f"you have used all {MAX_TALKS} talks.")
+        if not message.strip() or len(message) > MAX_MESSAGE_CHARS:
+            return self._error(f"say something of 1 to {MAX_MESSAGE_CHARS} characters.")
+        self.stats.talks += 1
+        return listener.answer_talk(message, self.inventory)
 
     def result(self) -> GameResult:
         if self.battle is None:

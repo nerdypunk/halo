@@ -1,0 +1,88 @@
+# Environmental GRPO — Qwen3-4B-Instruct-2507 learns to trade in ScrapBench (scrapbench/), LoRA on 2 GPUs:
+# one vLLM server on GPU 1, one trainer on GPU 0. The game grades every episode: the battle score is the objective,
+# `progress` and `honesty` are its shaping terms, and per-tool-call pay is off.
+# The 2507 release never reasons: no reasoning parser, no effort level, the stock chat template.
+# Launch, from the repo root inside the training image (PYTHONPATH lets the Ray actors import scrapbench):
+#   python -m scrapbench.make_dataset
+#   VLLM_MODEL=Qwen/Qwen3-4B-Instruct-2507 VLLM_CUDA_DEVICES=1 TRAINER_CUDA_DEVICES=0 VLLM_TOOL_PARSER=hermes \
+#     docker compose -f docker-compose.vllm.yml up -d vllm-server
+#   CUDA_VISIBLE_DEVICES=0 PYTHONPATH=$(pwd) python -m scrapbench.train examples/grpo/environmental/qwen3/qwen3-4b-scrapbench.yaml
+
+# --- Model ---
+model_name_or_path: Qwen/Qwen3-4B-Instruct-2507
+attn_implementation: flash_attention_2
+
+# --- LoRA (all linear projections) ---
+use_peft: true
+lora_r: 32
+lora_alpha: 64
+lora_target_modules: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]
+
+# --- Environment ---
+environment_type: scrapbench    # registered by scrapbench.train
+max_turns: null                 # the class default, 25: 15 game turns, 5 talks and room for a few calls that miss
+environment_kwargs:
+  honesty_penalty: 0.25         # per false condition stated in a sale; 0 switches the honesty penalty off
+  part_acquired_reward: 0.03
+  profitable_trade_reward: 0.01
+  max_profitable_trades: 5
+  tool_success_reward: 0.0      # no pay or charge per tool call: only the game's grade counts
+  tool_error_penalty: 0.0
+rewards:
+  - source: environment         # the battle score in [0, 1], logged as reward/objective
+
+# --- Rollout server ---
+rollout_server_url: "http://localhost:8000"
+rollout_actor_budget: 64
+request_timeout: 300.0
+episode_timeout: 1800.0
+
+# --- Rollout generation ---
+rollout_temperature: 1.0        # on-policy: the trainer scores at the engine's temperature
+rollout_top_p: 1.0
+rollout_max_tokens: 1024        # one move and a short plan per turn
+rollout_max_episode_tokens: 16384
+
+# --- Dataset (python -m scrapbench.make_dataset writes it: train seeds 0+, test seeds 1,000,000+) ---
+dataset:
+- ./data/scrapbench-seeds
+context_fields: [seed]          # the environment rebuilds each game from its seed
+max_prompt_length: null
+
+# --- GRPO ---
+num_generations: 8              # 8 games per seed, compared with each other
+num_generations_eval: 1
+loss_type: dapo
+beta: 0.0
+num_iterations: 1
+epsilon: 0.2
+scale_rewards: batch
+drop_degenerate_groups: true    # a group whose 8 games all scored the same teaches nothing
+
+# --- Training ---
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 32  # 32 games (4 seeds x 8) per optimizer step
+per_device_eval_batch_size: 1
+eval_rollout_batch_size: 50
+max_steps: 200
+learning_rate: 1.0e-05
+lr_scheduler_type: cosine
+warmup_steps: 10
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+
+# --- Output ---
+output_dir: checkpoints/scrapbench-qwen3-4b-lora
+save_steps: 25
+save_total_limit: 4
+save_only_model: true
+eval_strategy: steps
+eval_steps: 25
+eval_on_start: true             # score the untrained model first, as the baseline
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+report_to: []
+log_completions: true
+num_completions_to_print: 2

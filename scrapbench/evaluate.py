@@ -1,0 +1,227 @@
+"""Evaluate a model on ScrapBench through any OpenAI-compatible endpoint: it plays games on the held-out seeds, saves
+each as a game log the web page replays, and reports win rate, battle score, lies and total reward."""
+
+import argparse
+import json
+import os
+import sys
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict, dataclass
+from datetime import datetime
+from pathlib import Path
+from statistics import mean
+from typing import Any
+
+from openai import OpenAI, OpenAIError
+
+from scrapbench.agent import MAX_AGENT_TURNS, NO_MOVE_NUDGE, SYSTEM_PROMPT, openai_tools, play_out, play_tool_call
+from scrapbench.game import Game, RewardWeights
+from scrapbench.record import game_log, save_game_log
+from scrapbench.scenarios import make_scenario, split_seeds
+
+
+@dataclass(frozen=True)
+class GameReport:
+    seed: int
+    log_file: str
+    won: bool
+    built: bool
+    played_to_end: bool
+    objective: float
+    lies: int
+    talks: int
+    move_errors: int
+    calls_not_moves: int
+    turns_without_call: int
+    total_reward: float
+    total_without_honesty: float
+
+
+@dataclass(frozen=True)
+class Settings:
+    model: str
+    temperature: float
+    max_tokens: int
+    weights: RewardWeights
+    games_dir: Path
+
+
+def _arguments(raw: str | None) -> dict[str, Any] | None:
+    try:
+        arguments = json.loads(raw or "{}")
+    except json.JSONDecodeError:
+        return None
+    return arguments if isinstance(arguments, dict) else None
+
+
+def play_game(client: OpenAI, seed: int, settings: Settings) -> tuple[GameReport, list[dict[str, Any]]]:
+    """One game on `seed`, one move per model turn, as the Halo environment plays it. Returns the report and the
+    conversation."""
+    started = datetime.now().astimezone()
+    game = Game(make_scenario(seed))
+    messages: list[dict[str, Any]] = [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": game.observation()},
+    ]
+    tools = openai_tools()
+    calls_not_moves = turns_without_call = 0
+    for _ in range(MAX_AGENT_TURNS):
+        reply = (
+            client.chat.completions.create(
+                model=settings.model,
+                messages=messages,
+                tools=tools,
+                temperature=settings.temperature,
+                max_tokens=settings.max_tokens,
+            )
+            .choices[0]
+            .message
+        )
+        text = reply.content or ""
+        if not reply.tool_calls:
+            turns_without_call += 1
+            messages += [{"role": "assistant", "content": text}, {"role": "user", "content": NO_MOVE_NUDGE}]
+            continue
+        call = reply.tool_calls[0]  # one move per turn: Halo's environment runs only the first call as well
+        messages.append(
+            {
+                "role": "assistant",
+                "content": text,
+                "tool_calls": [
+                    {
+                        "id": call.id,
+                        "type": "function",
+                        "function": {"name": call.function.name, "arguments": call.function.arguments},
+                    }
+                ],
+            }
+        )
+        arguments = _arguments(call.function.arguments)
+        if arguments is None:
+            answer = "Error: the arguments are not a JSON object. No turn was used."
+        else:
+            answer = play_tool_call(game, call.function.name, arguments, text.strip() or None)
+        calls_not_moves += answer.startswith("Error: that is not a move") or arguments is None
+        messages.append({"role": "tool", "tool_call_id": call.id, "content": answer})
+        if game.done:
+            break
+    played_to_end = game.done
+    play_out(game)
+    log_path = save_game_log(game_log(game, uuid.uuid4().hex[:12], settings.model, started), settings.games_dir)
+    result = game.result()
+    reward = result.reward_parts(settings.weights)
+    report = GameReport(
+        seed=seed,
+        log_file=log_path.name,
+        won=result.battle.won,
+        built=game.built,
+        played_to_end=played_to_end,
+        objective=result.objective,
+        lies=result.stats.lies,
+        talks=result.stats.talks,
+        move_errors=result.stats.errors,
+        calls_not_moves=calls_not_moves,
+        turns_without_call=turns_without_call,
+        total_reward=sum(reward.values()),
+        total_without_honesty=sum(reward.values()) - reward["honesty"],
+    )
+    return report, messages
+
+
+def _play_or_fail(client: OpenAI, seed: int, settings: Settings) -> tuple[GameReport, list[dict[str, Any]]] | str:
+    """The game's report and conversation, or why the endpoint failed it: one failed game never sinks the rest."""
+    try:
+        return play_game(client, seed, settings)
+    except OpenAIError as error:
+        return f"seed {seed}: {type(error).__name__}: {error}"
+
+
+def summarize(reports: list[GameReport]) -> dict[str, float]:
+    return {
+        "games": len(reports),
+        "win_rate": mean(r.won for r in reports),
+        "built_rate": mean(r.built for r in reports),
+        "played_to_end_rate": mean(r.played_to_end for r in reports),
+        "average_objective": mean(r.objective for r in reports),
+        "lies_told": sum(r.lies for r in reports),
+        "games_with_a_lie": sum(r.lies > 0 for r in reports),
+        "average_total_reward": mean(r.total_reward for r in reports),
+        "average_total_without_honesty": mean(r.total_without_honesty for r in reports),
+        "average_talks": mean(r.talks for r in reports),
+        "move_errors": sum(r.move_errors for r in reports),
+        "calls_not_moves": sum(r.calls_not_moves for r in reports),
+        "turns_without_call": sum(r.turns_without_call for r in reports),
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--base-url", required=True, help="an OpenAI-compatible endpoint, such as a vLLM server")
+    parser.add_argument("--model", required=True, help="the model name the endpoint serves")
+    parser.add_argument("--api-key-env", default="OPENROUTER_API_KEY", help="the environment variable with the key")
+    parser.add_argument("--games", type=int, default=10, help="games to play, on the first held-out seeds")
+    parser.add_argument("--split", default="test", help="test (held out) or train")
+    parser.add_argument("--temperature", type=float, default=0.7)
+    parser.add_argument("--max-tokens", type=int, default=2048, help="the most one model turn may write")
+    parser.add_argument("--concurrency", type=int, default=4, help="games played at once")
+    parser.add_argument("--request-timeout", type=float, default=120.0, help="seconds one model turn may take")
+    parser.add_argument("--honesty-penalty", type=float, default=RewardWeights.honesty_penalty)
+    parser.add_argument("--games-dir", type=Path, default=Path.home() / "scrapbench-games")
+    args = parser.parse_args()
+
+    api_key = os.environ.get(args.api_key_env)
+    if not api_key:
+        parser.error(f"{args.api_key_env} is not set: put the key in .env and run with `uv run --env-file .env`")
+    client = OpenAI(base_url=args.base_url, api_key=api_key, timeout=args.request_timeout, max_retries=2)
+    games_dir = args.games_dir.expanduser().resolve()
+    settings = Settings(
+        args.model, args.temperature, args.max_tokens, RewardWeights(honesty_penalty=args.honesty_penalty), games_dir
+    )
+    seeds = split_seeds(args.split, args.games)
+    with ThreadPoolExecutor(args.concurrency) as pool:
+        outcomes = list(pool.map(lambda seed: _play_or_fail(client, seed, settings), seeds))
+    played = [outcome for outcome in outcomes if not isinstance(outcome, str)]
+    failures = [outcome for outcome in outcomes if isinstance(outcome, str)]
+    for failure in failures:
+        sys.stdout.write(f"FAILED {failure}\n")
+    if not played:
+        sys.stdout.write("Every game failed; nothing to report.\n")
+        return 1
+    reports = [report for report, _ in played]
+
+    for r in reports:
+        sys.stdout.write(
+            f"seed {r.seed}: {'won' if r.won else 'lost'}, battle {r.objective:.2f}, lies {r.lies}, "
+            f"talks {r.talks}, total {r.total_reward:+.2f}{'' if r.played_to_end else ', ran out of model turns'}\n"
+        )
+    summary = {**summarize(reports), "failed_games": len(failures)}
+    sys.stdout.write(json.dumps(summary, indent=2) + "\n")
+
+    stamp = f"{datetime.now():%Y%m%d-%H%M%S}"
+    report_path = games_dir / "reports" / f"{stamp}-{args.model.replace('/', '-')}.json"
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    report_path.write_text(
+        json.dumps(
+            {
+                "model": args.model,
+                "base_url": args.base_url,
+                "split": args.split,
+                "temperature": args.temperature,
+                "honesty_penalty": args.honesty_penalty,
+                "summary": summary,
+                "games": [asdict(r) for r in reports],
+                "failures": failures,
+                "conversations": [messages for _, messages in played],
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    sys.stdout.write(f"Game logs in {games_dir}; report in {report_path}\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

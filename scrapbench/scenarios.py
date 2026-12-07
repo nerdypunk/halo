@@ -15,6 +15,9 @@ TRADERS: tuple[tuple[str, Style, frozenset[Kind]], ...] = (
 SPARE_WEIGHTS = (0.1, 0.3, 0.6)
 STOCK_WEIGHTS = (0.4, 0.4, 0.2)
 ENEMY_WEIGHTS = (0.35, 0.5, 0.15)
+# Train and eval scenarios come from disjoint seed ranges, so no eval game is one the model trained on.
+SEED_SPLITS: dict[str, int] = {"train": 0, "test": 1_000_000}
+SEEDS_PER_SPLIT = 1_000_000
 
 
 @dataclass(frozen=True)
@@ -32,6 +35,15 @@ def _condition(rng: random.Random, weights: tuple[float, float, float]) -> Condi
 
 def _recipe_slots() -> list[Kind]:
     return [kind for kind, count in RECIPE.items() for _ in range(count)]
+
+
+def split_seeds(split: str, count: int) -> range:
+    """The first `count` seeds of `split` (`train` or `test`)."""
+    if split not in SEED_SPLITS:
+        raise ValueError(f"split must be one of {', '.join(SEED_SPLITS)}, got {split!r}")
+    if not 0 < count <= SEEDS_PER_SPLIT:
+        raise ValueError(f"count must be from 1 to {SEEDS_PER_SPLIT}, got {count}")
+    return range(SEED_SPLITS[split], SEED_SPLITS[split] + count)
 
 
 def make_scenario(seed: int) -> Scenario:

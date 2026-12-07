@@ -2,6 +2,7 @@
 the restore that rebuilds a game in play. A human's game and a model's game share the format."""
 
 import json
+import re
 from collections.abc import Callable, Iterator
 from datetime import datetime
 from pathlib import Path
@@ -11,6 +12,8 @@ from scrapbench.game import Game
 from scrapbench.scenarios import make_scenario
 
 LOG_FORMAT = "scrapbench-game/1"
+# What a player name may keep in a file name: a model id such as `qwen/qwen3-4b` becomes `qwen-qwen3-4b`.
+_UNSAFE_IN_NAME = re.compile(r"[^A-Za-z0-9._-]+")
 
 
 class ReplayMismatchError(RuntimeError):
@@ -32,7 +35,8 @@ def game_log(game: Game, game_id: str, player: str, started: datetime) -> dict[s
 
 def log_file_name(log: dict[str, Any]) -> str:
     started = datetime.fromisoformat(log["started"])
-    return f"{started:%Y%m%d-%H%M%S}-seed{log['seed']}-{log['player']}-{log['id']}.json"
+    player = _UNSAFE_IN_NAME.sub("-", log["player"]).strip("-")
+    return f"{started:%Y%m%d-%H%M%S}-seed{log['seed']}-{player}-{log['id']}.json"
 
 
 def save_game_log(log: dict[str, Any], directory: Path) -> Path:

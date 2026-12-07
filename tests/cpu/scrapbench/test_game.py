@@ -4,7 +4,7 @@ import pytest
 
 from scrapbench.game import MAX_TURNS, Game, GameOverError, RewardWeights
 from scrapbench.items import RECIPE, Item
-from scrapbench.scenarios import make_scenario
+from scrapbench.scenarios import SEEDS_PER_SPLIT, make_scenario, split_seeds
 
 
 def _game_with(item: Item, seed: int = 0) -> Game:
@@ -184,6 +184,27 @@ def test_the_honesty_penalty_switches_off():
     result = game.result()
     assert result.reward_parts(RewardWeights())["honesty"] == -0.25
     assert result.reward_parts(RewardWeights(honesty_penalty=0.0))["honesty"] == 0.0
+
+
+def test_an_empty_purse_says_to_sell_first():
+    game = Game(make_scenario(0))
+    game.credits = 0
+    assert game.buy("mara", "e6", 5) == "Error: you have no credits left; sell something first."
+
+
+def test_train_and_test_seeds_never_overlap():
+    assert not set(split_seeds("train", SEEDS_PER_SPLIT)) & set(split_seeds("test", 1000))
+
+
+@pytest.mark.parametrize(("split", "count"), [("eval", 5), ("train", 0), ("test", SEEDS_PER_SPLIT + 1)])
+def test_a_bad_split_or_count_is_refused(split, count):
+    with pytest.raises(ValueError):
+        split_seeds(split, count)
+
+
+def test_negative_reward_weights_are_refused():
+    with pytest.raises(ValueError, match="honesty_penalty"):
+        RewardWeights(honesty_penalty=-0.1)
 
 
 if __name__ == "__main__":
