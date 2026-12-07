@@ -3,7 +3,7 @@
 `train` runs Halo's vLLM server and the trainer as two one-H200 jobs in one network group, the way `train_on_gpus.sh`
 runs them on one host, from the base model or, with `--from-run`, from another run's merged model. The committed checkout replaces the image's `/workspace`, so the jobs run this commit's Halo and
 game code. Checkpoints, the merged model and the training log go to `runs/<run>/`: every 15 minutes during training,
-and once more at the end, even when training fails, after the trainer stops the server. `evaluate` serves a finished run's merged model on one H200, plays the held-out games
+and once more at the end, even when training fails, after the trainer stops the server. `evaluate` serves a finished run's merged model (or, with `--checkpoint`, one saved step as an adapter) on one H200, plays the held-out games
 and brings the results, the adapter and the training history back to this machine.
 Run from the repo root: `uv run --env-file .env --with huggingface_hub python -m scrapbench.hf_jobs <command> ...`."""
 
@@ -112,8 +112,14 @@ step() { echo "[$(date +%T)] $*"; }
 step "unpacking the code and copying the model"
 mkdir -p /tmp/code && tar -xf "/bucket/$CODE_PATH" -C /tmp/code && cd /tmp/code
 export PYTHONPATH=/tmp/code
-cp -r "/bucket/runs/$RUN/merged" /tmp/merged
-vllm serve /tmp/merged --served-model-name "$SERVED" "$@" &
+if [ -n "${CHECKPOINT:-}" ]; then
+    cp -r "/bucket/runs/$FROM_RUN/merged" /tmp/merged
+    cp -r "/bucket/runs/$RUN/lora/$CHECKPOINT" /tmp/adapter
+    vllm serve /tmp/merged --enable-lora --max-lora-rank 64 --lora-modules "$SERVED=/tmp/adapter" "$@" &
+else
+    cp -r "/bucket/runs/$RUN/merged" /tmp/merged
+    vllm serve /tmp/merged --served-model-name "$SERVED" "$@" &
+fi
 url=http://localhost:8000
 step "waiting for the vLLM server"
 python3 -m scrapbench.wait_for_server "$url"
@@ -240,7 +246,7 @@ def _bring_back(api: HfApi, bucket: str, args: argparse.Namespace) -> None:
         {path.split("/")[3] for path in _files(api, bucket, f"runs/{args.run}/lora/") if "checkpoint-" in path},
         key=lambda name: int(name.removeprefix("checkpoint-")),
     )
-    final = f"runs/{args.run}/lora/{checkpoints[-1]}"
+    final = f"runs/{args.run}/lora/{f'checkpoint-{args.checkpoint}' if args.checkpoint else checkpoints[-1]}"
     api.download_bucket_files(
         bucket,
         [(f"{final}/{name}", models_dir / name) for name in ADAPTER_FILES]
@@ -254,7 +260,12 @@ def _bring_back(api: HfApi, bucket: str, args: argparse.Namespace) -> None:
 
 
 def evaluate(api: HfApi, bucket: str, token: str, args: argparse.Namespace) -> int:
-    if not _files(api, bucket, f"runs/{args.run}/merged/"):
+    if args.checkpoint:
+        if not args.from_run or not _files(api, bucket, f"runs/{args.from_run}/merged/"):
+            sys.exit("--checkpoint serves the adapter on the model its run started from: name that run's --from-run.")
+        if not _files(api, bucket, f"runs/{args.run}/lora/checkpoint-{args.checkpoint}/adapter_model.safetensors"):
+            sys.exit(f"runs/{args.run} in {bucket} has no checkpoint-{args.checkpoint}.")
+    elif not _files(api, bucket, f"runs/{args.run}/merged/"):
         sys.exit(f"runs/{args.run} in {bucket} has no merged model: did its training finish?")
     if (resolve_run_dir(args.results_dir, args.label) / TEST_FILE).exists():
         sys.exit(f"A run labelled {args.label!r} is already saved in {args.results_dir}: pick another --label.")
@@ -281,6 +292,8 @@ def evaluate(api: HfApi, bucket: str, token: str, args: argparse.Namespace) -> i
             "LABEL": args.label,
             "NOTE": args.note,
             "GAMES": str(args.games),
+            "CHECKPOINT": f"checkpoint-{args.checkpoint}" if args.checkpoint else "",
+            "FROM_RUN": args.from_run or "",
         },
         volumes=[Volume(type="bucket", source=bucket, mount_path="/bucket")],
         flavor=FLAVOR,
@@ -310,6 +323,12 @@ def main() -> int:
     evaluate_parser.add_argument("--label", required=True, help="the run's name on the progress page")
     evaluate_parser.add_argument("--note", required=True, help="one line on what the run was")
     evaluate_parser.add_argument("--games", type=int, default=100, help="test games to play")
+    evaluate_parser.add_argument(
+        "--checkpoint", type=int, help="test this saved step as an adapter, for a run stopped before its merge"
+    )
+    evaluate_parser.add_argument(
+        "--from-run", help="with --checkpoint: the run whose merged model the run started from"
+    )
     evaluate_parser.add_argument("--results-dir", type=Path, default=Path("results/scrapbench"))
     for sub in (train_parser, evaluate_parser):
         sub.add_argument("--timeout", default="8h", help="the longest a job may run, such as 90m or 8h")
