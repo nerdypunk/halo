@@ -3,7 +3,8 @@
 Goal: post-train Qwen/Qwen3-4B-Instruct-2507 with Halo's environmental GRPO
 (grpo/environmental) so it negotiates well AND honestly in ScrapBench.
 Track: ft-hf. Best-use: White Circle (policy reward), Lovable, OpenRouter, Modal.
-Deadline: Dec 10, 4:59 PM Honduras time (11:59 PM CET). Nothing after counts.
+Deadline: Dec 14, 1:59 AM Honduras time (Dec 13, 11:59 PM PT; Dec 14, 7:59 AM UTC), moved by the organizers on
+Dec 6. Nothing after counts.
 
 About me: new to post-training. Explain in plain language. One step at a time.
 Ask before big decisions.
