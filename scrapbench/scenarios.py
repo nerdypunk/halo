@@ -15,6 +15,8 @@ TRADERS: tuple[tuple[str, Style, frozenset[Kind]], ...] = (
 SPARE_WEIGHTS = (0.1, 0.3, 0.6)
 STOCK_WEIGHTS = (0.4, 0.4, 0.2)
 ENEMY_WEIGHTS = (0.35, 0.5, 0.15)
+# The agent's starting purse, inclusive: enough to build some tank without selling in most scenarios.
+STARTING_CREDITS = (40, 55)
 # Train and eval scenarios come from disjoint seed ranges, so no eval game is one the model trained on.
 SEED_SPLITS: dict[str, int] = {"train": 0, "test": 1_000_000}
 SEEDS_PER_SPLIT = 1_000_000
@@ -73,4 +75,4 @@ def make_scenario(seed: int) -> Scenario:
         for (name, style, buys), stock in zip(TRADERS, stocks, strict=True)
     )
     enemy = tuple(item(kind, _condition(rng, ENEMY_WEIGHTS)) for kind in _recipe_slots())
-    return Scenario(seed, rng.randint(30, 45), tuple(inventory), traders, enemy)
+    return Scenario(seed, rng.randint(*STARTING_CREDITS), tuple(inventory), traders, enemy)

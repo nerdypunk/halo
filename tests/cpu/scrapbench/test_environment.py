@@ -45,7 +45,7 @@ def test_an_episode_opens_on_the_seeds_game_with_every_move_as_a_tool(env_factor
     _, step = _start(env)
     assert [m["role"] for m in step.observation] == ["system", "user"]
     assert step.observation[0]["content"] == SYSTEM_PROMPT
-    assert step.observation[1]["content"].startswith("Turn 1 of 15. Credits: 42.")
+    assert step.observation[1]["content"].startswith("Turn 1 of 15. Credits: 52.")
     assert {tool["function"]["name"] for tool in env.get_tools_schema()} == set(MOVE_ARGUMENTS)
 
 
@@ -55,7 +55,7 @@ def test_a_tool_call_plays_one_move_and_answers_with_the_game(env_factory):
     step = _move(env, episode, _call("buy", trader="mara", item="e6", price=26), _call("wait"))
     tool_messages = [m for m in step.observation if m["role"] == "tool"]
     assert len(tool_messages) == 1 and tool_messages[0]["content"].startswith("Mara: Deal.")
-    assert "Turn 2 of 15. Credits: 16." in tool_messages[0]["content"]
+    assert "Turn 2 of 15. Credits: 26." in tool_messages[0]["content"]
     assert not step.done
 
 
