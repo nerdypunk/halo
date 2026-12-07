@@ -24,6 +24,7 @@ TRAIN_IMAGE = "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
 MODEL = "Qwen/Qwen3-4B-Instruct-2507"
 FLAVOR = "h200"
 BUCKET_NAME = "scrapbench-runs"
+MAX_NETWORK_GROUP_CHARS = 46  # the Jobs API refuses a longer network group name
 ADAPTER_FILES = ("adapter_model.safetensors", "adapter_config.json", "trainer_state.json")
 # Serving flags shared by the rollout server and the evaluation server: the window and tool parser train_on_gpus.sh sets.
 SERVE_FLAGS = [
@@ -131,7 +132,7 @@ def train(api: HfApi, bucket: str, token: str, args: argparse.Namespace) -> int:
     if _files(api, bucket, f"runs/{args.run}/"):
         sys.exit(f"runs/{args.run} already exists in {bucket}: pick another --run.")
     commit = _committed_commit()
-    group = f"scrapbench-{args.run}-{datetime.now():%Y%m%d-%H%M%S}"
+    group = f"sb-{datetime.now():%m%d%H%M%S}-{args.run}"[:MAX_NETWORK_GROUP_CHARS]
     sys.stdout.write(
         f"Run {args.run}: commit {commit[:8]}, {args.config} {' '.join(args.overrides)}\n"
         f"Two {FLAVOR} jobs (vLLM + trainer) in network group {group}, at most {args.timeout} each.\n"
