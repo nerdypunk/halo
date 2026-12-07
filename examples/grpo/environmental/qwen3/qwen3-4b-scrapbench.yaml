@@ -8,7 +8,7 @@
 
 # --- Model ---
 model_name_or_path: Qwen/Qwen3-4B-Instruct-2507
-attn_implementation: flash_attention_2
+attn_implementation: flash_attention_3   # Hopper's kernel; the varlen path packing needs
 
 # --- LoRA (all linear projections) ---
 use_peft: true
@@ -40,6 +40,15 @@ rollout_temperature: 1.0        # on-policy: the trainer scores at the engine's 
 rollout_top_p: 1.0
 rollout_max_tokens: 1024        # one move and a short plan per turn
 rollout_max_episode_tokens: 16384
+
+# --- Training rows ---
+# One row per game instead of one per turn: a turn row repeats the whole conversation before it, so per-turn rows cost
+# about turns/2 times as many tokens. The row re-renders the chat, so the sampled-token importance correction is off.
+train_on_sampled_tokens: false
+vllm_importance_sampling_correction: false
+use_chunked_grpo_logprobs: true  # trims each row to its length and never builds the [tokens, vocab] logits plane
+max_train_row_tokens: 32768      # the served window; sizes the memory check
+packed_microbatch_tokens: 32768  # several short games per forward
 
 # --- Dataset (python -m scrapbench.make_dataset writes it: train seeds 0+, test seeds 1,000,000+) ---
 dataset:
@@ -79,6 +88,7 @@ eval_steps: 25
 eval_on_start: true             # score the untrained model first, as the baseline
 
 # --- Logging ---
+log_phase_times: true           # phase_time/*: where each step's time goes
 logging_steps: 1
 logging_first_step: true
 report_to: []
