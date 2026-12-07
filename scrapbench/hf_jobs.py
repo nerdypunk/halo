@@ -2,8 +2,8 @@
 
 `train` runs Halo's vLLM server and the trainer as two one-H200 jobs in one network group, the way `train_on_gpus.sh`
 runs them on one host. The committed checkout replaces the image's `/workspace`, so the jobs run this commit's Halo and
-game code. Checkpoints, the merged model and the training log go to `runs/<run>/` even when training fails, and the
-trainer then stops the server. `evaluate` serves a finished run's merged model on one H200, plays the held-out games
+game code. Checkpoints, the merged model and the training log go to `runs/<run>/`: every 15 minutes during training,
+and once more at the end, even when training fails, after the trainer stops the server. `evaluate` serves a finished run's merged model on one H200, plays the held-out games
 and brings the results, the adapter and the training history back to this machine.
 Run from the repo root: `uv run --env-file .env --with huggingface_hub python -m scrapbench.hf_jobs <command> ...`."""
 
@@ -60,6 +60,7 @@ mkdir -p "$out"
 # Uploaded with sync, not written to the mount: the mount uploads in the background and drops what is pending at exit.
 finish() {
     step "stopping the vLLM job and uploading to the bucket"
+    [ -n "${uploader:-}" ] && kill "$uploader" 2>/dev/null || true
     hf jobs cancel "$VLLM_JOB_ID" || true
     hf buckets sync "$out" "hf://buckets/$BUCKET/runs/$RUN" --format quiet
     step "uploaded"
@@ -73,7 +74,9 @@ step "waiting for the vLLM server at $url"
 python3 -m scrapbench.wait_for_server "$url"
 step "making the dataset"
 python -m scrapbench.make_dataset
-step "training"
+step "training, uploading what it has saved every 15 minutes"
+while sleep 900; do hf buckets sync "$out" "hf://buckets/$BUCKET/runs/$RUN" --format quiet || true; done &
+uploader=$!
 python -m scrapbench.train "$CONFIG" --output_dir="$out/lora" --rollout_server_url="$url" "$@" 2>&1 | tee "$out/train.log"
 final_checkpoint=$(ls -d "$out"/lora/checkpoint-* | sort -V | tail -1)
 step "merging $final_checkpoint"
