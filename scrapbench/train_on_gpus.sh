@@ -23,12 +23,13 @@ mkdir -p "$HF_HOME" "$HALO_SCRATCH/tmp"
 "${compose[@]}" up -d --wait vllm-server
 "${in_trainer[@]}" python -m scrapbench.make_dataset
 "${in_trainer[@]}" python -m scrapbench.train "$config" --output_dir="$adapter_dir" "$@"
+final_checkpoint=$(ls -d "$adapter_dir"/checkpoint-* | sort -V | tail -1)
 "${in_trainer[@]}" python scripts/after_training/merge_peft_adapters.py \
-    --adapter_dir "$adapter_dir" --output_dir "$merged_dir"
+    --adapter_dir "$final_checkpoint" --output_dir "$merged_dir"
 "${compose[@]}" down
 
 docker run -d --rm --name scrapbench-eval --gpus all --ipc=host -p 127.0.0.1:8000:8000 \
     -v "$HF_HOME:/root/.cache/huggingface" -v "$merged_dir:$merged_dir:ro" "$VLLM_IMAGE" \
     "$merged_dir" --served-model-name "$served_name" --port 8000 --gpu-memory-utilization 0.85 \
     --max-model-len 32768 --enable-prefix-caching --enable-auto-tool-choice --tool-call-parser hermes
-echo "Serving the trained model as $served_name on :8000 for scrapbench.evaluate"
+echo "Serving the trained model as $served_name on :8000 for scrapbench.evaluate --base-model $VLLM_MODEL"

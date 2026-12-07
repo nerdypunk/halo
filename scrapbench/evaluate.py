@@ -183,6 +183,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base-url", required=True, help="an OpenAI-compatible endpoint, such as a vLLM server")
     parser.add_argument("--model", required=True, help="the model name the endpoint serves")
+    parser.add_argument("--base-model", help="the Hub model a trained --model started from (default: --model)")
+    parser.add_argument("--base-model", help="the Hub model it was trained from, when --model names a trained one")
     parser.add_argument("--label", required=True, help="a short name for this run, such as baseline-qwen3-4b")
     parser.add_argument("--api-key-env", default="OPENROUTER_API_KEY", help="the environment variable with the key")
     parser.add_argument("--games", type=int, default=10, help="games to play, on the first held-out seeds")
@@ -227,6 +229,7 @@ def main() -> int:
     results = {
         "label": args.label,
         "model": args.model,
+        "base_model": args.base_model or args.model,
         "base_url": args.base_url,
         "code_commit": _code_commit(),
         "split": args.split,

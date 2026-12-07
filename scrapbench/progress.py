@@ -45,6 +45,7 @@ class Run:
     stamp: datetime
     label: str
     model: str
+    base_model: str
     summary: dict[str, Any]
     games: list[dict[str, Any]]
 
@@ -141,7 +142,16 @@ def load_runs(results_dir: Path) -> list[Run]:
     runs = []
     for path in sorted(results_dir.glob("*.json")):
         data = json.loads(path.read_text(encoding="utf-8"))
-        runs.append(Run(_stamp(path), data["label"], data["model"], data["summary"], data["games"]))
+        runs.append(
+            Run(
+                _stamp(path),
+                data["label"],
+                data["model"],
+                data.get("base_model", data["model"]),
+                data["summary"],
+                data["games"],
+            )
+        )
     return runs
 
 
@@ -172,10 +182,11 @@ def save_training_history(trainer_state: Path, label: str, model: str, results_d
 
 
 def find_baseline(runs: list[Run]) -> Run | None:
-    """The first run of the newest run's model: the measurement every later run of that model is compared with."""
+    """The first run of the newest run's base model: the measurement every later run of it, trained or not, is
+    compared with."""
     if not runs:
         return None
-    return next(run for run in runs if run.model == runs[-1].model)
+    return next(run for run in runs if run.base_model == runs[-1].base_model)
 
 
 def _change(metric: Metric, now: float, before: float) -> str:
@@ -211,12 +222,12 @@ def _bar_chart(metric: Metric, runs: list[Run], baseline: Run) -> str:
     rows = []
     for index, (run, value) in enumerate(zip(runs, values, strict=True)):
         y = 5 + index * row_height
-        color = (GOOD if metric.higher_is_better else BAD) if run.model == baseline.model else DIM
+        color = (GOOD if metric.higher_is_better else BAD) if run.base_model == baseline.base_model else DIM
         length = max(bar_width * value / scale, 2)
         rows.append(
             f'<text x="0" y="{y + 15}" class="run-name">{escape(run.label)}</text>'
             f'<text x="0" y="{y + 30}" class="run-detail">{run.stamp:%b %d %H:%M} · {run.summary["games"]} games'
-            f"{'' if run.model == baseline.model else ' · other model'}</text>"
+            f"{'' if run.base_model == baseline.base_model else ' · other model'}</text>"
             f'<rect x="{label_width}" y="{y + 4}" width="{bar_width}" height="24" fill="{NEUTRAL}"/>'
             f'<rect x="{label_width}" y="{y + 4}" width="{length:.1f}" height="24" fill="{color}"/>'
             f'<text x="{label_width + bar_width + 8}" y="{y + 21}" class="value">{metric.show(value)}</text>'
@@ -371,10 +382,10 @@ def build_page(runs: list[Run], training_runs: list[TrainingRun] = ()) -> str:
         body = (
             f"<h2>Latest run: {escape(latest.label)}</h2>"
             f"<p>{escape(latest.model)} · {latest.summary['games']} games · {latest.stamp:%b %d %H:%M}. "
-            f"Arrows compare it with the first run of this model ({escape(baseline.label)}).</p>"
+            f"Arrows compare it with the first run of {escape(baseline.base_model)} ({escape(baseline.label)}).</p>"
             f'<div class="tiles">{_tiles(runs, baseline)}</div>'
             f"<p>In every chart, one bar per run, oldest at the top. The dashed line marks the first run of "
-            f"{escape(baseline.model)}, so a bar past it (or short of it, where lower is better) shows progress. "
+            f"{escape(baseline.base_model)}, so a bar past it (or short of it, where lower is better) shows progress. "
             f"Grey bars are other models. A run of 10 games is a rough guess; 100 games is steadier.</p>"
             + "".join(_bar_chart(metric, runs, baseline) for metric in METRICS)
             + training

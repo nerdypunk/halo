@@ -139,3 +139,16 @@ def test_a_trainer_state_without_game_steps_is_refused(tmp_path):
 
     with pytest.raises(ValueError, match="no training step"):
         save_training_history(state, "trial", "small/model", tmp_path)
+
+
+def test_a_trained_model_under_a_new_name_is_compared_with_its_base_models_first_run(tmp_path):
+    _save(tmp_path, "20261206-120000", "before", "small/model", [_game(1)])
+    _save(tmp_path, "20261207-090000", "after", "small-trained", [_game(1, won=True)])
+    path = next(tmp_path.glob("*after.json"))
+    path.write_text(json.dumps({**json.loads(path.read_text()), "base_model": "small/model"}), encoding="utf-8")
+
+    runs = load_runs(tmp_path)
+    page = build_page(runs)
+
+    assert find_baseline(runs).label == "before"
+    assert "▲ 100 points better than the first run" in page
