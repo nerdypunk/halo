@@ -4,7 +4,18 @@ import json
 import re
 from pathlib import Path
 
-from scrapbench.progress import PAGE_NAME, build_page, find_baseline, load_runs, write_progress_page
+import pytest
+
+from scrapbench.progress import (
+    PAGE_NAME,
+    TRAINING_DIR_NAME,
+    build_page,
+    find_baseline,
+    load_runs,
+    load_training_runs,
+    save_training_history,
+    write_progress_page,
+)
 
 
 def _game(seed: int, *, won: bool = False, built: bool = False, lies: int = 0) -> dict:
@@ -94,3 +105,37 @@ def test_the_page_is_written_beside_the_results_and_handles_none(tmp_path):
     assert path == tmp_path / PAGE_NAME
     assert len(load_runs(tmp_path)) == 3
     assert "<script" not in path.read_text(encoding="utf-8")
+
+
+def _trainer_state(path: Path, built: list[float]) -> Path:
+    history = [
+        {"step": i + 1, "outcome/built": b, "outcome/won": b / 2, "outcome/lies": 1 - b, "outcome/errors": 5.0}
+        for i, b in enumerate(built)
+    ]
+    history.append({"step": len(built), "eval_reward": 0.1})
+    history.append({"step": len(built), "train_runtime": 99.0})
+    path.write_text(json.dumps({"log_history": history}), encoding="utf-8")
+    return path
+
+
+def test_a_training_history_keeps_only_the_game_steps_and_draws_one_curve_per_measure(tmp_path):
+    state = _trainer_state(tmp_path / "trainer_state.json", [0.2, 0.2, 0.2, 0.2, 0.2, 0.6, 0.6, 0.6, 0.6, 0.6])
+
+    saved = save_training_history(state, "trial", "small/model", tmp_path)
+    runs = load_training_runs(tmp_path)
+    page = build_page([], runs)
+
+    assert saved.parent == tmp_path / TRAINING_DIR_NAME
+    assert [step["step"] for step in runs[0].steps] == list(range(1, 11))
+    assert "eval_reward" not in runs[0].steps[-1]
+    assert page.count('class="curve"') == 4
+    assert "first 5 steps 20%, last 5 steps 60%" in page
+    assert "first 5 steps 0.8, last 5 steps 0.4" in page
+
+
+def test_a_trainer_state_without_game_steps_is_refused(tmp_path):
+    state = tmp_path / "trainer_state.json"
+    state.write_text(json.dumps({"log_history": [{"step": 1, "loss": 0.1}]}), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="no training step"):
+        save_training_history(state, "trial", "small/model", tmp_path)

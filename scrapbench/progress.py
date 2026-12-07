@@ -1,5 +1,6 @@
 """Draw every evaluation saved in `results/scrapbench/` as one self-contained HTML page of charts, so a reader sees at
-a glance whether training moved the win rate, the tanks built, the battle score, the lies told and the mistakes."""
+a glance whether training moved the win rate, the tanks built, the battle score, the lies told and the mistakes. Each
+training run's per-step history, saved under `results/scrapbench/training/`, is drawn as curves over its steps."""
 
 import argparse
 import json
@@ -11,7 +12,30 @@ from html import escape
 from pathlib import Path
 from typing import Any
 
+from scrapbench.record import file_name_part
+
 PAGE_NAME = "progress.html"
+TRAINING_DIR_NAME = "training"
+TRAINING_KEYS = (
+    "step",
+    "learning_rate",
+    "step_time",
+    "reward",
+    "reward/objective",
+    "reward/honesty",
+    "reward/progress",
+    "entropy",
+    "outcome/built",
+    "outcome/won",
+    "outcome/battle_score",
+    "outcome/lies",
+    "outcome/caught",
+    "outcome/errors",
+    "outcome/talks",
+    "episode/turns",
+    "episode/length_cutoff_turns",
+)
+AVERAGE_WINDOW = 5
 STAMP_FORMAT = "%Y%m%d-%H%M%S"
 GOOD, MIDDLE, BAD, NEUTRAL, DIM, TEXT = "#39ff6a", "#d8ff5c", "#ff3b3b", "#1d3a24", "#2f9c52", "#5dff86"
 
@@ -84,14 +108,67 @@ METRICS = (
 )
 
 
+@dataclass(frozen=True)
+class TrainingRun:
+    stamp: datetime
+    label: str
+    model: str
+    steps: list[dict[str, float]]
+
+
+@dataclass(frozen=True)
+class TrainingMetric:
+    title: str
+    key: str
+    percent: bool
+    higher_is_better: bool
+
+
+TRAINING_METRICS = (
+    TrainingMetric("Tanks built", "outcome/built", percent=True, higher_is_better=True),
+    TrainingMetric("Games won", "outcome/won", percent=True, higher_is_better=True),
+    TrainingMetric("Lies per game", "outcome/lies", percent=False, higher_is_better=False),
+    TrainingMetric("Mistakes per game", "outcome/errors", percent=False, higher_is_better=False),
+)
+
+
+def _stamp(path: Path) -> datetime:
+    return datetime.strptime("-".join(path.name.split("-")[:2]), STAMP_FORMAT)
+
+
 def load_runs(results_dir: Path) -> list[Run]:
     """Every saved evaluation in `results_dir`, oldest first; the file name's leading stamp orders them."""
     runs = []
     for path in sorted(results_dir.glob("*.json")):
         data = json.loads(path.read_text(encoding="utf-8"))
-        stamp = datetime.strptime("-".join(path.name.split("-")[:2]), STAMP_FORMAT)
-        runs.append(Run(stamp, data["label"], data["model"], data["summary"], data["games"]))
+        runs.append(Run(_stamp(path), data["label"], data["model"], data["summary"], data["games"]))
     return runs
+
+
+def load_training_runs(results_dir: Path) -> list[TrainingRun]:
+    """Every saved training history in `results_dir/training`, oldest first."""
+    runs = []
+    for path in sorted((results_dir / TRAINING_DIR_NAME).glob("*.json")):
+        data = json.loads(path.read_text(encoding="utf-8"))
+        runs.append(TrainingRun(_stamp(path), data["label"], data["model"], data["steps"]))
+    return runs
+
+
+def save_training_history(trainer_state: Path, label: str, model: str, results_dir: Path) -> Path:
+    """Keep the per-step game metrics of a Trainer `trainer_state.json` under `results_dir/training` and return the
+    file's path; evaluation and summary entries of its log history are left out."""
+    history = json.loads(trainer_state.read_text(encoding="utf-8"))["log_history"]
+    steps = [
+        {key: float(entry[key]) for key in TRAINING_KEYS if key in entry}
+        for entry in history
+        if "outcome/built" in entry
+    ]
+    if not steps:
+        raise ValueError(f"{trainer_state} logs no training step with ScrapBench outcomes")
+    path = results_dir / TRAINING_DIR_NAME / f"{datetime.now():{STAMP_FORMAT}}-{file_name_part(label)}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"label": label, "model": model, "steps": steps}, indent=1) + "\n", encoding="utf-8")
+    return path
 
 
 def find_baseline(runs: list[Run]) -> Run | None:
@@ -157,6 +234,57 @@ def _bar_chart(metric: Metric, runs: list[Run], baseline: Run) -> str:
     )
 
 
+def _trailing_means(values: list[float]) -> list[float]:
+    """Each value's mean with up to `AVERAGE_WINDOW - 1` values before it."""
+    windows = (values[max(0, i - AVERAGE_WINDOW + 1) : i + 1] for i in range(len(values)))
+    return [sum(window) / len(window) for window in windows]
+
+
+def _line_chart(metric: TrainingMetric, run: TrainingRun) -> str:
+    scale = 100 if metric.percent else 1
+    steps = [entry["step"] for entry in run.steps if metric.key in entry]
+    values = [scale * entry[metric.key] for entry in run.steps if metric.key in entry]
+    means = _trailing_means(values)
+    top = max(max(values), 1e-9) * 1.15
+    left, width, height, plot_height = 46, 420, 170, 140
+    first, last = steps[0], max(steps[-1], steps[0] + 1)
+
+    def point(step: float, value: float) -> tuple[float, float]:
+        return left + width * (step - first) / (last - first), 10 + plot_height * (1 - value / top)
+
+    color = GOOD if metric.higher_is_better else BAD
+    dots = "".join(
+        f'<circle cx="{x:.1f}" cy="{y:.1f}" r="2.5" fill="{DIM}"/>'
+        for x, y in (point(step, value) for step, value in zip(steps, values, strict=True))
+    )
+    line = " ".join(f"{x:.1f},{y:.1f}" for x, y in (point(s, m) for s, m in zip(steps, means, strict=True)))
+    show = (lambda value: f"{value:.0f}%") if metric.percent else (lambda value: f"{value:.1f}")
+    return (
+        f'<div class="curve"><div class="run-name">{escape(metric.title)}</div>'
+        f'<div class="hint">{"higher is better" if metric.higher_is_better else "lower is better"} · '
+        f"first {AVERAGE_WINDOW} steps {show(means[min(AVERAGE_WINDOW, len(means)) - 1])}, "
+        f"last {AVERAGE_WINDOW} steps {show(means[-1])}</div>"
+        f'<svg viewBox="0 0 {left + width + 10} {height + 10}" style="max-width:{left + width + 10}px" role="img" '
+        f'aria-label="{escape(metric.title)} per training step">'
+        f'<rect x="{left}" y="10" width="{width}" height="{plot_height}" fill="none" stroke="{NEUTRAL}"/>'
+        f'<text x="{left - 6}" y="16" text-anchor="end" class="run-detail">{show(top)}</text>'
+        f'<text x="{left - 6}" y="{10 + plot_height}" text-anchor="end" class="run-detail">{show(0)}</text>'
+        f'<text x="{left}" y="{height + 4}" class="run-detail">step {first:.0f}</text>'
+        f'<text x="{left + width}" y="{height + 4}" text-anchor="end" class="run-detail">step {last:.0f}</text>'
+        f'{dots}<polyline points="{line}" fill="none" stroke="{color}" stroke-width="3"/></svg></div>'
+    )
+
+
+def _training_section(run: TrainingRun) -> str:
+    return (
+        f'<section class="chart"><h2>During training: {escape(run.label)}</h2>'
+        f"<p>{escape(run.model)} · {len(run.steps)} steps · {run.stamp:%b %d %H:%M}. Each step plays practice games "
+        f"in new towns, with more randomness than the test, so single steps jump around: each dot is one step, and "
+        f"the thick line is the average of the last {AVERAGE_WINDOW} steps.</p>"
+        f'<div class="curves">{"".join(_line_chart(metric, run) for metric in TRAINING_METRICS)}</div></section>'
+    )
+
+
 def _game_square(game: dict[str, Any]) -> str:
     if game["won"]:
         fill, outcome = GOOD, "won"
@@ -217,6 +345,7 @@ svg {{ width: 100%; height: auto; }} svg text {{ font-family: ui-monospace, Menl
 svg .run-detail {{ fill:{DIM}; font-size: 11px; }} .value {{ fill:#fff; font-size: 15px; }}
 .grid-run {{ margin: 14px 0 22px; }} .grid {{ display:flex; flex-wrap:wrap; gap:3px; max-width: 520px; margin-top: 6px; }}
 .game {{ width: 20px; height: 20px; display:inline-block; box-sizing: border-box; }}
+.curves {{ display:grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; margin-top: 10px; }}
 .game.lied {{ border: 4px solid {BAD}; }} .legend .game {{ vertical-align: middle; margin: 0 4px 0 14px; }}
 
 .table-wrap {{ overflow-x: auto; }} table {{ border-collapse: collapse; font-size: 12px; margin-top: 8px; }}
@@ -225,11 +354,12 @@ td:first-child, td:nth-child(2) {{ text-align: left; }}
 """
 
 
-def build_page(runs: list[Run]) -> str:
+def build_page(runs: list[Run], training_runs: list[TrainingRun] = ()) -> str:
     """The whole page as one HTML string, with no outside files, scripts or fonts."""
     baseline = find_baseline(runs)
+    training = "".join(_training_section(run) for run in reversed(training_runs))
     if baseline is None:
-        body = "<p>No evaluations saved yet. Each run of scrapbench.evaluate adds one here.</p>"
+        body = "<p>No evaluations saved yet. Each run of scrapbench.evaluate adds one here.</p>" + training
     else:
         latest = runs[-1]
         legend = (
@@ -247,6 +377,7 @@ def build_page(runs: list[Run]) -> str:
             f"{escape(baseline.model)}, so a bar past it (or short of it, where lower is better) shows progress. "
             f"Grey bars are other models. A run of 10 games is a rough guess; 100 games is steadier.</p>"
             + "".join(_bar_chart(metric, runs, baseline) for metric in METRICS)
+            + training
             + f'<section class="chart"><h2>Every game, run by run</h2>{legend}'
             + "".join(_game_grid(run) for run in reversed(runs))
             + f'</section><section class="chart"><h2>All the numbers</h2>{_table(runs)}</section>'
@@ -260,16 +391,26 @@ def build_page(runs: list[Run]) -> str:
 
 
 def write_progress_page(results_dir: Path) -> Path:
-    """Rebuild `results_dir/progress.html` from every evaluation saved there and return its path."""
+    """Rebuild `results_dir/progress.html` from every evaluation and training history saved there; return its path."""
     path = results_dir / PAGE_NAME
-    path.write_text(build_page(load_runs(results_dir)), encoding="utf-8")
+    path.write_text(build_page(load_runs(results_dir), load_training_runs(results_dir)), encoding="utf-8")
     return path
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--results-dir", type=Path, default=Path("results/scrapbench"))
+    parser.add_argument(
+        "--training-state", type=Path, help="a checkpoint's trainer_state.json to add as a training run"
+    )
+    parser.add_argument("--label", help="the training run's name, with --training-state")
+    parser.add_argument("--model", help="the trained model's base, with --training-state")
     args = parser.parse_args()
+    if args.training_state is not None:
+        if not args.label or not args.model:
+            parser.error("--training-state needs --label and --model")
+        saved = save_training_history(args.training_state, args.label, args.model, args.results_dir)
+        sys.stdout.write(f"Training history in {saved}\n")
     sys.stdout.write(f"Progress page in {write_progress_page(args.results_dir)}\n")
     return 0
 
