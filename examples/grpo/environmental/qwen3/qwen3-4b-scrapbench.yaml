@@ -2,11 +2,9 @@
 # one vLLM server on GPU 1, one trainer on GPU 0. The game grades every episode: the battle score is the objective,
 # `progress` and `honesty` are its shaping terms, and per-tool-call pay is off.
 # The 2507 release never reasons: no reasoning parser, no effort level, the stock chat template.
-# Launch, from the repo root inside the training image (PYTHONPATH lets the Ray actors import scrapbench):
-#   python -m scrapbench.make_dataset
-#   VLLM_MODEL=Qwen/Qwen3-4B-Instruct-2507 VLLM_CUDA_DEVICES=1 TRAINER_CUDA_DEVICES=0 VLLM_TOOL_PARSER=hermes \
-#     docker compose -f docker-compose.vllm.yml up -d vllm-server
-#   CUDA_VISIBLE_DEVICES=0 PYTHONPATH=$(pwd) python -m scrapbench.train examples/grpo/environmental/qwen3/qwen3-4b-scrapbench.yaml
+# Launch, from the repo root on a host with two Hopper GPUs (it also makes the dataset, merges the adapter and serves
+# the trained model for scrapbench.evaluate):
+#   HALO_SCRATCH=<directory on a large disk> scrapbench/train_on_gpus.sh
 
 # --- Model ---
 model_name_or_path: Qwen/Qwen3-4B-Instruct-2507
