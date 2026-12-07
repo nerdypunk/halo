@@ -20,6 +20,7 @@ from openai import OpenAI, OpenAIError
 
 from scrapbench.agent import MAX_AGENT_TURNS, NO_MOVE_NUDGE, SYSTEM_PROMPT, openai_tools, play_out, play_tool_call
 from scrapbench.game import Game, RewardWeights
+from scrapbench.progress import STAMP_FORMAT, write_progress_page
 from scrapbench.record import file_name_part, game_log, save_game_log
 from scrapbench.scenarios import make_scenario, split_seeds
 
@@ -170,7 +171,7 @@ def save_results(
     results: dict[str, Any], label: str, results_dir: Path, games_dir: Path, conversations: list[list[dict[str, Any]]]
 ) -> tuple[Path, Path]:
     """Write the summary to `results_dir` and the full report, conversations included, under `games_dir/reports`."""
-    name = f"{datetime.now():%Y%m%d-%H%M%S}-{file_name_part(label)}.json"
+    name = f"{datetime.now():{STAMP_FORMAT}}-{file_name_part(label)}.json"
     paths = (results_dir / name, games_dir / "reports" / name)
     for path, content in zip(paths, (results, {**results, "conversations": conversations}), strict=True):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -239,6 +240,7 @@ def main() -> int:
         results, args.label, args.results_dir, games_dir, [messages for _, messages in played]
     )
     sys.stdout.write(f"Summary in {summary_path}; game logs in {games_dir}; full report in {report_path}\n")
+    sys.stdout.write(f"Progress page in {write_progress_page(args.results_dir)}\n")
     return 0
 
 

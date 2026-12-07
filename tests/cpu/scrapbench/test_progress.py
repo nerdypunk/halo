@@ -1,0 +1,96 @@
+"""The progress page: every saved evaluation becomes a bar per chart, compared with its model's first run."""
+
+import json
+import re
+from pathlib import Path
+
+from scrapbench.progress import PAGE_NAME, build_page, find_baseline, load_runs, write_progress_page
+
+
+def _game(seed: int, *, won: bool = False, built: bool = False, lies: int = 0) -> dict:
+    return {"seed": seed, "won": won, "built": built or won, "objective": 0.5 if won else 0.0, "lies": lies}
+
+
+def _save(results_dir: Path, stamp: str, label: str, model: str, games: list[dict], move_errors: int = 0) -> None:
+    summary = {
+        "games": len(games),
+        "win_rate": sum(g["won"] for g in games) / len(games),
+        "built_rate": sum(g["built"] for g in games) / len(games),
+        "average_objective": sum(g["objective"] for g in games) / len(games),
+        "lies_told": sum(g["lies"] for g in games),
+        "games_with_a_lie": sum(g["lies"] > 0 for g in games),
+        "move_errors": move_errors,
+        "average_total_reward": 0.0,
+    }
+    content = {"label": label, "model": model, "summary": summary, "games": games}
+    (results_dir / f"{stamp}-{label}.json").write_text(json.dumps(content), encoding="utf-8")
+
+
+def _runs(tmp_path: Path):
+    _save(tmp_path, "20261206-100000", "other-model", "big/model", [_game(1, won=True)])
+    _save(tmp_path, "20261206-120000", "before", "small/model", [_game(1), _game(2, lies=2), _game(3), _game(4)], 8)
+    _save(
+        tmp_path,
+        "20261207-090000",
+        "after",
+        "small/model",
+        [_game(1, won=True), _game(2), _game(3, built=True), _game(4)],
+        4,
+    )
+    return load_runs(tmp_path)
+
+
+def test_runs_load_oldest_first_and_compare_with_the_newest_models_first_run(tmp_path):
+    runs = _runs(tmp_path)
+
+    assert [run.label for run in runs] == ["other-model", "before", "after"]
+    assert find_baseline(runs).label == "before"
+
+
+def test_the_tiles_show_the_latest_run_and_which_way_each_number_moved(tmp_path):
+    page = build_page(_runs(tmp_path))
+    tiles = dict(re.findall(r'<div class="tile-title">([^<]+)</div><div class="tile-value">([^<]+)</div>', page))
+    changes = re.findall(r'<span class="change"[^>]*>([^<]+)</span>', page)
+
+    assert tiles == {
+        "Games won": "25%",
+        "Tanks built": "50%",
+        "Battle score": "0.12",
+        "Games with a lie": "0%",
+        "Mistakes per game": "1.00",
+    }
+    assert changes == [
+        "▲ 25 points better than the first run",
+        "▲ 50 points better than the first run",
+        "▲ 0.12 better than the first run",
+        "▼ 25 points better than the first run",
+        "▼ 1.00 better than the first run",
+    ]
+
+
+def test_a_number_that_got_worse_says_so(tmp_path):
+    _save(tmp_path, "20261206-120000", "before", "small/model", [_game(1, won=True)])
+    _save(tmp_path, "20261207-090000", "after", "small/model", [_game(1, lies=1)])
+
+    page = build_page(load_runs(tmp_path))
+
+    assert "▼ 100 points worse than the first run" in page
+    assert "▲ 100 points worse than the first run" in page
+
+
+def test_every_game_gets_a_square_and_a_liar_gets_a_red_border(tmp_path):
+    page = build_page(_runs(tmp_path))
+
+    assert page.count('class="game"') + page.count('class="game lied"') == 9 + 4
+    assert page.count('class="game lied"') == 1 + 1
+
+
+def test_the_page_is_written_beside_the_results_and_handles_none(tmp_path):
+    assert "No evaluations saved yet" in build_page([])
+
+    _runs(tmp_path)
+    path = write_progress_page(tmp_path)
+
+    assert path == tmp_path / PAGE_NAME
+    assert len(load_runs(tmp_path)) == 3
+    assert "<script" not in path.read_text(encoding="utf-8")
