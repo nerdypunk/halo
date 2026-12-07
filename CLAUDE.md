@@ -33,6 +33,28 @@ Decisions (2026-12-05):
   `uv run --no-project --python 3.12 python -m scrapbench.play --seed 0` (play),
   `uv run --no-project --python 3.12 --with pytest python -m pytest tests/cpu/scrapbench` (tests).
 
+Decisions (2026-12-06):
+- Training: one command on a 2-GPU machine trains, merges and serves the model:
+  `HALO_SCRATCH=<large disk> bash scrapbench/train_on_gpus.sh` (`SCRAPBENCH_CONFIG`
+  picks the recipe, `SCRAPBENCH_RUN` names it; extra `--key=value` reach the trainer).
+  Recipes: `examples/grpo/environmental/qwen3/qwen3-4b-scrapbench.yaml` (honesty
+  penalty 0.25) and `qwen3-4b-scrapbench-no-honesty.yaml` (penalty 0, the control).
+  Both train one row per game with chunked log-probs and FlashAttention 3.
+  Malformed moves are not penalized.
+- Results: one folder per run, `results/scrapbench/<label>/`, holding `test.json`
+  (the 100 held-out games) and, for a trained model, `training.json` (per-step
+  history), each with a one-line note. `results/scrapbench/progress.html` draws
+  them all. `scrapbench.evaluate --label --note --base-model` and
+  `scrapbench.progress --training-state --label --note --model` write them, and
+  never overwrite a saved run.
+- Trained LoRA adapters (~130 MB each) stay out of the repo, on the Mac in
+  `~/scrapbench-models/<label>/`, until they go to Hugging Face.
+- Brev: 2×H100 (Lambda, about $11.50/hr). Delete the machine as soon as a run's
+  results and adapter are copied off it.
+
+Next: White Circle policies, replay review, the long run, the Lovable site, the
+submission files.
+
 Rules:
 - Halo version 1.3.0 only (pip install whitehalo==1.3.0).
 - Training needs Hopper/Blackwell GPUs: never on this Mac. GPUs: NVIDIA Brev
