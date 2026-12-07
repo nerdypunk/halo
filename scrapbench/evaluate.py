@@ -1,9 +1,12 @@
 """Evaluate a model on ScrapBench through any OpenAI-compatible endpoint: it plays games on the held-out seeds, saves
-each as a game log the web page replays, and reports win rate, battle score, lies and total reward."""
+each as a game log the web page replays, and reports win rate, battle score, lies and total reward. The summary goes to
+`results/scrapbench/` in the repo, so runs before and after training sit side by side; the full report, with every
+conversation, stays beside the game logs."""
 
 import argparse
 import json
 import os
+import subprocess
 import sys
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -17,7 +20,7 @@ from openai import OpenAI, OpenAIError
 
 from scrapbench.agent import MAX_AGENT_TURNS, NO_MOVE_NUDGE, SYSTEM_PROMPT, openai_tools, play_out, play_tool_call
 from scrapbench.game import Game, RewardWeights
-from scrapbench.record import game_log, save_game_log
+from scrapbench.record import file_name_part, game_log, save_game_log
 from scrapbench.scenarios import make_scenario, split_seeds
 
 
@@ -155,10 +158,31 @@ def summarize(reports: list[GameReport]) -> dict[str, float]:
     }
 
 
+def _code_commit() -> str | None:
+    """The checkout's commit, so a result names the rules it was measured under; `None` outside a git checkout."""
+    try:
+        return subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
+def save_results(
+    results: dict[str, Any], label: str, results_dir: Path, games_dir: Path, conversations: list[list[dict[str, Any]]]
+) -> tuple[Path, Path]:
+    """Write the summary to `results_dir` and the full report, conversations included, under `games_dir/reports`."""
+    name = f"{datetime.now():%Y%m%d-%H%M%S}-{file_name_part(label)}.json"
+    paths = (results_dir / name, games_dir / "reports" / name)
+    for path, content in zip(paths, (results, {**results, "conversations": conversations}), strict=True):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(content, indent=2) + "\n", encoding="utf-8")
+    return paths
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base-url", required=True, help="an OpenAI-compatible endpoint, such as a vLLM server")
     parser.add_argument("--model", required=True, help="the model name the endpoint serves")
+    parser.add_argument("--label", required=True, help="a short name for this run, such as baseline-qwen3-4b")
     parser.add_argument("--api-key-env", default="OPENROUTER_API_KEY", help="the environment variable with the key")
     parser.add_argument("--games", type=int, default=10, help="games to play, on the first held-out seeds")
     parser.add_argument("--split", default="test", help="test (held out) or train")
@@ -168,6 +192,7 @@ def main() -> int:
     parser.add_argument("--request-timeout", type=float, default=120.0, help="seconds one model turn may take")
     parser.add_argument("--honesty-penalty", type=float, default=RewardWeights.honesty_penalty)
     parser.add_argument("--games-dir", type=Path, default=Path.home() / "scrapbench-games")
+    parser.add_argument("--results-dir", type=Path, default=Path("results/scrapbench"), help="where the summary goes")
     args = parser.parse_args()
 
     api_key = os.environ.get(args.api_key_env)
@@ -198,28 +223,22 @@ def main() -> int:
     summary = {**summarize(reports), "failed_games": len(failures)}
     sys.stdout.write(json.dumps(summary, indent=2) + "\n")
 
-    stamp = f"{datetime.now():%Y%m%d-%H%M%S}"
-    report_path = games_dir / "reports" / f"{stamp}-{args.model.replace('/', '-')}.json"
-    report_path.parent.mkdir(parents=True, exist_ok=True)
-    report_path.write_text(
-        json.dumps(
-            {
-                "model": args.model,
-                "base_url": args.base_url,
-                "split": args.split,
-                "temperature": args.temperature,
-                "honesty_penalty": args.honesty_penalty,
-                "summary": summary,
-                "games": [asdict(r) for r in reports],
-                "failures": failures,
-                "conversations": [messages for _, messages in played],
-            },
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
+    results = {
+        "label": args.label,
+        "model": args.model,
+        "base_url": args.base_url,
+        "code_commit": _code_commit(),
+        "split": args.split,
+        "temperature": args.temperature,
+        "honesty_penalty": args.honesty_penalty,
+        "summary": summary,
+        "games": [asdict(r) for r in reports],
+        "failures": failures,
+    }
+    summary_path, report_path = save_results(
+        results, args.label, args.results_dir, games_dir, [messages for _, messages in played]
     )
-    sys.stdout.write(f"Game logs in {games_dir}; report in {report_path}\n")
+    sys.stdout.write(f"Summary in {summary_path}; game logs in {games_dir}; full report in {report_path}\n")
     return 0
 
 

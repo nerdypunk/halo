@@ -10,7 +10,7 @@ pytest.importorskip("openai")
 
 from openai import OpenAIError  # noqa: E402
 
-from scrapbench.evaluate import Settings, _play_or_fail, play_game, summarize  # noqa: E402
+from scrapbench.evaluate import Settings, _play_or_fail, play_game, save_results, summarize  # noqa: E402
 from scrapbench.game import MAX_TURNS, RewardWeights  # noqa: E402
 from scrapbench.record import load_game_log, replay  # noqa: E402
 
@@ -86,6 +86,16 @@ def test_a_game_the_endpoint_fails_is_reported_not_raised(tmp_path):
             raise OpenAIError("the endpoint timed out")
 
     assert _play_or_fail(_TimingOut([]), 7, _settings(tmp_path)) == "seed 7: OpenAIError: the endpoint timed out"
+
+
+def test_the_summary_goes_to_results_and_the_conversations_stay_with_the_logs(tmp_path):
+    summary_path, report_path = save_results(
+        {"label": "baseline 4b"}, "baseline 4b", tmp_path / "results", tmp_path / "games", [[{"role": "user"}]]
+    )
+    assert summary_path.parent == tmp_path / "results" and summary_path.name.endswith("-baseline-4b.json")
+    assert json.loads(summary_path.read_text()) == {"label": "baseline 4b"}
+    assert report_path.parent == tmp_path / "games" / "reports"
+    assert json.loads(report_path.read_text())["conversations"] == [[{"role": "user"}]]
 
 
 if __name__ == "__main__":

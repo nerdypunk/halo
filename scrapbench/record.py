@@ -33,10 +33,14 @@ def game_log(game: Game, game_id: str, player: str, started: datetime) -> dict[s
     }
 
 
+def file_name_part(text: str) -> str:
+    """`text` as it may appear in a file name."""
+    return _UNSAFE_IN_NAME.sub("-", text).strip("-")
+
+
 def log_file_name(log: dict[str, Any]) -> str:
     started = datetime.fromisoformat(log["started"])
-    player = _UNSAFE_IN_NAME.sub("-", log["player"]).strip("-")
-    return f"{started:%Y%m%d-%H%M%S}-seed{log['seed']}-{player}-{log['id']}.json"
+    return f"{started:%Y%m%d-%H%M%S}-seed{log['seed']}-{file_name_part(log['player'])}-{log['id']}.json"
 
 
 def save_game_log(log: dict[str, Any], directory: Path) -> Path:
