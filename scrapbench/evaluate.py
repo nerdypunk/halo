@@ -186,6 +186,7 @@ def main() -> int:
     parser.add_argument("--base-model", help="the Hub model a trained --model started from (default: --model)")
     parser.add_argument("--label", required=True, help="a short name for this run, such as baseline-qwen3-4b")
     parser.add_argument("--note", default="", help="one line on what this run was, shown on the progress page")
+    parser.add_argument("--code-commit", help="the commit the code came from, outside a git checkout (default: HEAD)")
     parser.add_argument("--api-key-env", default="OPENROUTER_API_KEY", help="the environment variable with the key")
     parser.add_argument("--games", type=int, default=10, help="games to play, on the first held-out seeds")
     parser.add_argument("--split", default="test", help="test (held out) or train")
@@ -235,7 +236,7 @@ def main() -> int:
         "model": args.model,
         "base_model": args.base_model or args.model,
         "base_url": args.base_url,
-        "code_commit": _code_commit(),
+        "code_commit": args.code_commit or _code_commit(),
         "split": args.split,
         "temperature": args.temperature,
         "honesty_penalty": args.honesty_penalty,
