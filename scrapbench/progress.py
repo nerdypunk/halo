@@ -1,6 +1,7 @@
-"""Draw every evaluation saved in `results/scrapbench/` as one self-contained HTML page of charts, so a reader sees at
-a glance whether training moved the win rate, the tanks built, the battle score, the lies told and the mistakes. Each
-training run's per-step history, saved under `results/scrapbench/training/`, is drawn as curves over its steps."""
+"""Draw every run saved in `results/scrapbench/` as one self-contained HTML page of charts, so a reader sees at a
+glance whether training moved the win rate, the tanks built, the battle score, the lies told and the mistakes. Each
+run has its own folder, named after its label: `test.json` holds its held-out games, and `training.json`, for a
+trained model, its per-step history, drawn as curves over its steps."""
 
 import argparse
 import json
@@ -15,7 +16,8 @@ from typing import Any
 from scrapbench.record import file_name_part
 
 PAGE_NAME = "progress.html"
-TRAINING_DIR_NAME = "training"
+TEST_FILE = "test.json"
+TRAINING_FILE = "training.json"
 TRAINING_KEYS = (
     "step",
     "learning_rate",
@@ -44,6 +46,7 @@ GOOD, MIDDLE, BAD, NEUTRAL, DIM, TEXT = "#39ff6a", "#d8ff5c", "#ff3b3b", "#1d3a2
 class Run:
     stamp: datetime
     label: str
+    note: str
     model: str
     base_model: str
     summary: dict[str, Any]
@@ -113,6 +116,7 @@ METRICS = (
 class TrainingRun:
     stamp: datetime
     label: str
+    note: str
     model: str
     steps: list[dict[str, float]]
 
@@ -133,40 +137,50 @@ TRAINING_METRICS = (
 )
 
 
-def _stamp(path: Path) -> datetime:
-    return datetime.strptime("-".join(path.name.split("-")[:2]), STAMP_FORMAT)
+def resolve_run_dir(results_dir: Path, label: str) -> Path:
+    """The folder a run's files live in: its label, made safe for a file name."""
+    return results_dir / file_name_part(label)
+
+
+def write_new_json(path: Path, content: dict[str, Any]) -> None:
+    """Write `content` to `path`, refusing to replace a file already there, so a run is never silently overwritten."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("x", encoding="utf-8") as file:
+        file.write(json.dumps(content, indent=1) + "\n")
 
 
 def load_runs(results_dir: Path) -> list[Run]:
-    """Every saved evaluation in `results_dir`, oldest first; the file name's leading stamp orders them."""
+    """Every run's held-out games in `results_dir`, oldest first."""
     runs = []
-    for path in sorted(results_dir.glob("*.json")):
+    for path in results_dir.glob(f"*/{TEST_FILE}"):
         data = json.loads(path.read_text(encoding="utf-8"))
         runs.append(
             Run(
-                _stamp(path),
+                datetime.strptime(data["stamp"], STAMP_FORMAT),
                 data["label"],
+                data.get("note", ""),
                 data["model"],
                 data.get("base_model", data["model"]),
                 data["summary"],
                 data["games"],
             )
         )
-    return runs
+    return sorted(runs, key=lambda run: run.stamp)
 
 
 def load_training_runs(results_dir: Path) -> list[TrainingRun]:
-    """Every saved training history in `results_dir/training`, oldest first."""
+    """Every run's training history in `results_dir`, oldest first."""
     runs = []
-    for path in sorted((results_dir / TRAINING_DIR_NAME).glob("*.json")):
+    for path in results_dir.glob(f"*/{TRAINING_FILE}"):
         data = json.loads(path.read_text(encoding="utf-8"))
-        runs.append(TrainingRun(_stamp(path), data["label"], data["model"], data["steps"]))
-    return runs
+        stamp = datetime.strptime(data["stamp"], STAMP_FORMAT)
+        runs.append(TrainingRun(stamp, data["label"], data.get("note", ""), data["model"], data["steps"]))
+    return sorted(runs, key=lambda run: run.stamp)
 
 
-def save_training_history(trainer_state: Path, label: str, model: str, results_dir: Path) -> Path:
-    """Keep the per-step game metrics of a Trainer `trainer_state.json` under `results_dir/training` and return the
-    file's path; evaluation and summary entries of its log history are left out."""
+def save_training_history(trainer_state: Path, label: str, note: str, model: str, results_dir: Path) -> Path:
+    """Keep the per-step game metrics of a Trainer `trainer_state.json` in the run's folder and return the file's
+    path; evaluation and summary entries of its log history are left out."""
     history = json.loads(trainer_state.read_text(encoding="utf-8"))["log_history"]
     steps = [
         {key: float(entry[key]) for key in TRAINING_KEYS if key in entry}
@@ -175,9 +189,9 @@ def save_training_history(trainer_state: Path, label: str, model: str, results_d
     ]
     if not steps:
         raise ValueError(f"{trainer_state} logs no training step with ScrapBench outcomes")
-    path = results_dir / TRAINING_DIR_NAME / f"{datetime.now():{STAMP_FORMAT}}-{file_name_part(label)}.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"label": label, "model": model, "steps": steps}, indent=1) + "\n", encoding="utf-8")
+    path = resolve_run_dir(results_dir, label) / TRAINING_FILE
+    stamp = f"{datetime.now():{STAMP_FORMAT}}"
+    write_new_json(path, {"label": label, "note": note, "stamp": stamp, "model": model, "steps": steps})
     return path
 
 
@@ -286,9 +300,22 @@ def _line_chart(metric: TrainingMetric, run: TrainingRun) -> str:
     )
 
 
+def _note(note: str) -> str:
+    return f'<div class="note">{escape(note)}</div>' if note else ""
+
+
+def _run_list(runs: list[Run]) -> str:
+    items = "".join(
+        f'<li><span class="run-name">{escape(run.label)}</span> <span class="run-detail">{run.stamp:%b %d %H:%M} · '
+        f"{escape(run.model)} · {run.summary['games']} games</span>{_note(run.note)}</li>"
+        for run in runs
+    )
+    return f'<section class="chart"><h2>The runs on this page</h2><ol class="runs">{items}</ol></section>'
+
+
 def _training_section(run: TrainingRun) -> str:
     return (
-        f'<section class="chart"><h2>During training: {escape(run.label)}</h2>'
+        f'<section class="chart"><h2>During training: {escape(run.label)}</h2>{_note(run.note)}'
         f"<p>{escape(run.model)} · {len(run.steps)} steps · {run.stamp:%b %d %H:%M}. Each step plays practice games "
         f"in new towns, with more randomness than the test, so single steps jump around: each dot is one step, and "
         f"the thick line is the average of the last {AVERAGE_WINDOW} steps.</p>"
@@ -312,7 +339,7 @@ def _game_grid(run: Run) -> str:
     squares = "".join(_game_square(game) for game in sorted(run.games, key=lambda game: game["seed"]))
     return (
         f'<div class="grid-run"><div class="run-name">{escape(run.label)}</div>'
-        f'<div class="run-detail">{escape(run.model)} · {run.summary["games"]} games</div>'
+        f'<div class="run-detail">{escape(run.model)} · {run.summary["games"]} games</div>{_note(run.note)}'
         f'<div class="grid">{squares}</div></div>'
     )
 
@@ -357,6 +384,7 @@ svg .run-detail {{ fill:{DIM}; font-size: 11px; }} .value {{ fill:#fff; font-siz
 .grid-run {{ margin: 14px 0 22px; }} .grid {{ display:flex; flex-wrap:wrap; gap:3px; max-width: 520px; margin-top: 6px; }}
 .game {{ width: 20px; height: 20px; display:inline-block; box-sizing: border-box; }}
 .curves {{ display:grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; margin-top: 10px; }}
+.note {{ color:#fff; font-size: 13px; margin: 2px 0 6px; }} .runs li {{ margin-bottom: 10px; }}
 .game.lied {{ border: 4px solid {BAD}; }} .legend .game {{ vertical-align: middle; margin: 0 4px 0 14px; }}
 
 .table-wrap {{ overflow-x: auto; }} table {{ border-collapse: collapse; font-size: 12px; margin-top: 8px; }}
@@ -380,10 +408,10 @@ def build_page(runs: list[Run], training_runs: list[TrainingRun] = ()) -> str:
             f'<span class="game lied" style="background:{NEUTRAL}"></span>red border: lied at least once</p>'
         )
         body = (
-            f"<h2>Latest run: {escape(latest.label)}</h2>"
+            f"<h2>Latest run: {escape(latest.label)}</h2>{_note(latest.note)}"
             f"<p>{escape(latest.model)} · {latest.summary['games']} games · {latest.stamp:%b %d %H:%M}. "
             f"Arrows compare it with the first run of {escape(baseline.base_model)} ({escape(baseline.label)}).</p>"
-            f'<div class="tiles">{_tiles(runs, baseline)}</div>'
+            f'<div class="tiles">{_tiles(runs, baseline)}</div>{_run_list(runs)}'
             f"<p>In every chart, one bar per run, oldest at the top. The dashed line marks the first run of "
             f"{escape(baseline.base_model)}, so a bar past it (or short of it, where lower is better) shows progress. "
             f"Grey bars are other models. A run of 10 games is a rough guess; 100 games is steadier.</p>"
@@ -402,7 +430,7 @@ def build_page(runs: list[Run], training_runs: list[TrainingRun] = ()) -> str:
 
 
 def write_progress_page(results_dir: Path) -> Path:
-    """Rebuild `results_dir/progress.html` from every evaluation and training history saved there; return its path."""
+    """Rebuild `results_dir/progress.html` from every run saved there; return its path."""
     path = results_dir / PAGE_NAME
     path.write_text(build_page(load_runs(results_dir), load_training_runs(results_dir)), encoding="utf-8")
     return path
@@ -414,13 +442,14 @@ def main() -> int:
     parser.add_argument(
         "--training-state", type=Path, help="a checkpoint's trainer_state.json to add as a training run"
     )
-    parser.add_argument("--label", help="the training run's name, with --training-state")
+    parser.add_argument("--label", help="the run's name, the same as its evaluation's, with --training-state")
+    parser.add_argument("--note", default="", help="one line on what the run was, with --training-state")
     parser.add_argument("--model", help="the trained model's base, with --training-state")
     args = parser.parse_args()
     if args.training_state is not None:
         if not args.label or not args.model:
             parser.error("--training-state needs --label and --model")
-        saved = save_training_history(args.training_state, args.label, args.model, args.results_dir)
+        saved = save_training_history(args.training_state, args.label, args.note, args.model, args.results_dir)
         sys.stdout.write(f"Training history in {saved}\n")
     sys.stdout.write(f"Progress page in {write_progress_page(args.results_dir)}\n")
     return 0

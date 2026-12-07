@@ -1,7 +1,7 @@
 """Evaluate a model on ScrapBench through any OpenAI-compatible endpoint: it plays games on the held-out seeds, saves
 each as a game log the web page replays, and reports win rate, battle score, lies and total reward. The summary goes to
-`results/scrapbench/` in the repo, so runs before and after training sit side by side; the full report, with every
-conversation, stays beside the game logs."""
+`results/scrapbench/<label>/test.json` in the repo, so runs before and after training sit side by side; the full
+report, with every conversation, stays beside the game logs."""
 
 import argparse
 import json
@@ -20,7 +20,7 @@ from openai import OpenAI, OpenAIError
 
 from scrapbench.agent import MAX_AGENT_TURNS, NO_MOVE_NUDGE, SYSTEM_PROMPT, openai_tools, play_out, play_tool_call
 from scrapbench.game import Game, RewardWeights
-from scrapbench.progress import STAMP_FORMAT, write_progress_page
+from scrapbench.progress import STAMP_FORMAT, TEST_FILE, resolve_run_dir, write_new_json, write_progress_page
 from scrapbench.record import file_name_part, game_log, save_game_log
 from scrapbench.scenarios import make_scenario, split_seeds
 
@@ -168,15 +168,15 @@ def _code_commit() -> str | None:
 
 
 def save_results(
-    results: dict[str, Any], label: str, results_dir: Path, games_dir: Path, conversations: list[list[dict[str, Any]]]
+    results: dict[str, Any], results_dir: Path, games_dir: Path, conversations: list[list[dict[str, Any]]]
 ) -> tuple[Path, Path]:
-    """Write the summary to `results_dir` and the full report, conversations included, under `games_dir/reports`."""
-    name = f"{datetime.now():{STAMP_FORMAT}}-{file_name_part(label)}.json"
-    paths = (results_dir / name, games_dir / "reports" / name)
-    for path, content in zip(paths, (results, {**results, "conversations": conversations}), strict=True):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(content, indent=2) + "\n", encoding="utf-8")
-    return paths
+    """Write the summary to the run's folder in `results_dir` and the full report, conversations included, under
+    `games_dir/reports`; refuse a run already saved."""
+    summary_path = resolve_run_dir(results_dir, results["label"]) / TEST_FILE
+    report_path = games_dir / "reports" / f"{results['stamp']}-{file_name_part(results['label'])}.json"
+    write_new_json(summary_path, results)
+    write_new_json(report_path, {**results, "conversations": conversations})
+    return summary_path, report_path
 
 
 def main() -> int:
@@ -184,8 +184,8 @@ def main() -> int:
     parser.add_argument("--base-url", required=True, help="an OpenAI-compatible endpoint, such as a vLLM server")
     parser.add_argument("--model", required=True, help="the model name the endpoint serves")
     parser.add_argument("--base-model", help="the Hub model a trained --model started from (default: --model)")
-    parser.add_argument("--base-model", help="the Hub model it was trained from, when --model names a trained one")
     parser.add_argument("--label", required=True, help="a short name for this run, such as baseline-qwen3-4b")
+    parser.add_argument("--note", default="", help="one line on what this run was, shown on the progress page")
     parser.add_argument("--api-key-env", default="OPENROUTER_API_KEY", help="the environment variable with the key")
     parser.add_argument("--games", type=int, default=10, help="games to play, on the first held-out seeds")
     parser.add_argument("--split", default="test", help="test (held out) or train")
@@ -197,6 +197,8 @@ def main() -> int:
     parser.add_argument("--games-dir", type=Path, default=Path.home() / "scrapbench-games")
     parser.add_argument("--results-dir", type=Path, default=Path("results/scrapbench"), help="where the summary goes")
     args = parser.parse_args()
+    if (resolve_run_dir(args.results_dir, args.label) / TEST_FILE).exists():
+        parser.error(f"a run labelled {args.label!r} is already saved in {args.results_dir}: pick another --label")
 
     api_key = os.environ.get(args.api_key_env)
     if not api_key:
@@ -228,6 +230,8 @@ def main() -> int:
 
     results = {
         "label": args.label,
+        "note": args.note,
+        "stamp": f"{datetime.now():{STAMP_FORMAT}}",
         "model": args.model,
         "base_model": args.base_model or args.model,
         "base_url": args.base_url,
@@ -240,7 +244,7 @@ def main() -> int:
         "failures": failures,
     }
     summary_path, report_path = save_results(
-        results, args.label, args.results_dir, games_dir, [messages for _, messages in played]
+        results, args.results_dir, games_dir, [messages for _, messages in played]
     )
     sys.stdout.write(f"Summary in {summary_path}; game logs in {games_dir}; full report in {report_path}\n")
     sys.stdout.write(f"Progress page in {write_progress_page(args.results_dir)}\n")

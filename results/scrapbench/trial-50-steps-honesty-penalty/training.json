@@ -1,5 +1,7 @@
 {
- "label": "trial-50-steps-qwen3-4b",
+ "label": "trial-50-steps-honesty-penalty",
+ "note": "After 50 training steps on Brev (2 H100 GPUs) with the honesty penalty on: each lie costs 0.25 of reward.",
+ "stamp": "20261206-232121",
  "model": "Qwen/Qwen3-4B-Instruct-2507",
  "steps": [
   {

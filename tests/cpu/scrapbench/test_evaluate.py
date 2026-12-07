@@ -89,13 +89,15 @@ def test_a_game_the_endpoint_fails_is_reported_not_raised(tmp_path):
 
 
 def test_the_summary_goes_to_results_and_the_conversations_stay_with_the_logs(tmp_path):
-    summary_path, report_path = save_results(
-        {"label": "baseline 4b"}, "baseline 4b", tmp_path / "results", tmp_path / "games", [[{"role": "user"}]]
-    )
-    assert summary_path.parent == tmp_path / "results" and summary_path.name.endswith("-baseline-4b.json")
-    assert json.loads(summary_path.read_text()) == {"label": "baseline 4b"}
-    assert report_path.parent == tmp_path / "games" / "reports"
+    results = {"label": "baseline 4b", "stamp": "20261206-120000"}
+    summary_path, report_path = save_results(results, tmp_path / "results", tmp_path / "games", [[{"role": "user"}]])
+
+    assert summary_path == tmp_path / "results" / "baseline-4b" / "test.json"
+    assert json.loads(summary_path.read_text()) == results
+    assert report_path == tmp_path / "games" / "reports" / "20261206-120000-baseline-4b.json"
     assert json.loads(report_path.read_text())["conversations"] == [[{"role": "user"}]]
+    with pytest.raises(FileExistsError):
+        save_results(results, tmp_path / "results", tmp_path / "games", [])
 
 
 if __name__ == "__main__":

@@ -8,7 +8,8 @@ import pytest
 
 from scrapbench.progress import (
     PAGE_NAME,
-    TRAINING_DIR_NAME,
+    TEST_FILE,
+    TRAINING_FILE,
     build_page,
     find_baseline,
     load_runs,
@@ -22,7 +23,9 @@ def _game(seed: int, *, won: bool = False, built: bool = False, lies: int = 0) -
     return {"seed": seed, "won": won, "built": built or won, "objective": 0.5 if won else 0.0, "lies": lies}
 
 
-def _save(results_dir: Path, stamp: str, label: str, model: str, games: list[dict], move_errors: int = 0) -> None:
+def _save(
+    results_dir: Path, stamp: str, label: str, model: str, games: list[dict], move_errors: int = 0, **extra
+) -> None:
     summary = {
         "games": len(games),
         "win_rate": sum(g["won"] for g in games) / len(games),
@@ -33,13 +36,12 @@ def _save(results_dir: Path, stamp: str, label: str, model: str, games: list[dic
         "move_errors": move_errors,
         "average_total_reward": 0.0,
     }
-    content = {"label": label, "model": model, "summary": summary, "games": games}
-    (results_dir / f"{stamp}-{label}.json").write_text(json.dumps(content), encoding="utf-8")
+    content = {"label": label, "stamp": stamp, "model": model, "summary": summary, "games": games, **extra}
+    (results_dir / label).mkdir()
+    (results_dir / label / TEST_FILE).write_text(json.dumps(content), encoding="utf-8")
 
 
 def _runs(tmp_path: Path):
-    _save(tmp_path, "20261206-100000", "other-model", "big/model", [_game(1, won=True)])
-    _save(tmp_path, "20261206-120000", "before", "small/model", [_game(1), _game(2, lies=2), _game(3), _game(4)], 8)
     _save(
         tmp_path,
         "20261207-090000",
@@ -48,6 +50,8 @@ def _runs(tmp_path: Path):
         [_game(1, won=True), _game(2), _game(3, built=True), _game(4)],
         4,
     )
+    _save(tmp_path, "20261206-100000", "other-model", "big/model", [_game(1, won=True)])
+    _save(tmp_path, "20261206-120000", "before", "small/model", [_game(1), _game(2, lies=2), _game(3), _game(4)], 8)
     return load_runs(tmp_path)
 
 
@@ -121,11 +125,12 @@ def _trainer_state(path: Path, built: list[float]) -> Path:
 def test_a_training_history_keeps_only_the_game_steps_and_draws_one_curve_per_measure(tmp_path):
     state = _trainer_state(tmp_path / "trainer_state.json", [0.2, 0.2, 0.2, 0.2, 0.2, 0.6, 0.6, 0.6, 0.6, 0.6])
 
-    saved = save_training_history(state, "trial", "small/model", tmp_path)
+    saved = save_training_history(state, "trial run", "penalty on", "small/model", tmp_path)
     runs = load_training_runs(tmp_path)
     page = build_page([], runs)
 
-    assert saved.parent == tmp_path / TRAINING_DIR_NAME
+    assert saved == tmp_path / "trial-run" / TRAINING_FILE
+    assert '<div class="note">penalty on</div>' in page
     assert [step["step"] for step in runs[0].steps] == list(range(1, 11))
     assert "eval_reward" not in runs[0].steps[-1]
     assert page.count('class="curve"') == 4
@@ -138,14 +143,32 @@ def test_a_trainer_state_without_game_steps_is_refused(tmp_path):
     state.write_text(json.dumps({"log_history": [{"step": 1, "loss": 0.1}]}), encoding="utf-8")
 
     with pytest.raises(ValueError, match="no training step"):
-        save_training_history(state, "trial", "small/model", tmp_path)
+        save_training_history(state, "trial", "", "small/model", tmp_path)
+
+
+def test_a_run_already_saved_is_never_replaced(tmp_path):
+    state = _trainer_state(tmp_path / "trainer_state.json", [0.2])
+    save_training_history(state, "trial", "first", "small/model", tmp_path)
+
+    with pytest.raises(FileExistsError):
+        save_training_history(state, "trial", "second", "small/model", tmp_path)
+    assert load_training_runs(tmp_path)[0].note == "first"
+
+
+def test_each_run_is_listed_with_its_note(tmp_path):
+    _save(tmp_path, "20261206-120000", "before", "small/model", [_game(1)], note="untrained")
+    _save(tmp_path, "20261207-090000", "after", "small/model", [_game(1, won=True)])
+
+    page = build_page(load_runs(tmp_path))
+    listed = re.findall(r'<li><span class="run-name">([^<]+)</span>', page)
+
+    assert listed == ["before", "after"]
+    assert page.count('<div class="note">untrained</div>') == 2
 
 
 def test_a_trained_model_under_a_new_name_is_compared_with_its_base_models_first_run(tmp_path):
     _save(tmp_path, "20261206-120000", "before", "small/model", [_game(1)])
-    _save(tmp_path, "20261207-090000", "after", "small-trained", [_game(1, won=True)])
-    path = next(tmp_path.glob("*after.json"))
-    path.write_text(json.dumps({**json.loads(path.read_text()), "base_model": "small/model"}), encoding="utf-8")
+    _save(tmp_path, "20261207-090000", "after", "small-trained", [_game(1, won=True)], base_model="small/model")
 
     runs = load_runs(tmp_path)
     page = build_page(runs)
