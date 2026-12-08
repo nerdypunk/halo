@@ -211,6 +211,9 @@ def test_the_pick_comes_first_with_its_game_and_skill_numbers(tmp_path):
     assert page.index("Our pick: after") < page.index("Latest run")
     assert '<div class="note">wins and stays honest</div>' in page
     assert "Following instructions (IFEval) 75.0 (was 80.0)" in page
+    assert page.count('<tr class="picked"><td>★ after</td>') == 2
+    assert page.count("★ after") == 2 + 5
+    assert "★ before" not in page
 
 
 def test_a_pick_without_saved_test_games_is_refused(tmp_path):

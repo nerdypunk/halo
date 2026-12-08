@@ -249,6 +249,15 @@ def _change(metric: Metric, now: float, before: float) -> str:
     return f'<span class="change" style="color:{GOOD if better else BAD}">{arrow} {amount} {word} than the first run</span>'
 
 
+def _name(run: Run, picked: str | None) -> str:
+    """The run's label, starred when it is the pick."""
+    return f"★ {escape(run.label)}" if run.label == picked else escape(run.label)
+
+
+def _row(run: Run, picked: str | None) -> str:
+    return '<tr class="picked">' if run.label == picked else "<tr>"
+
+
 def _tiles(run: Run, baseline: Run) -> str:
     tiles = []
     for metric in METRICS:
@@ -262,7 +271,7 @@ def _tiles(run: Run, baseline: Run) -> str:
     return "".join(tiles)
 
 
-def _bar_chart(metric: Metric, runs: list[Run], baseline: Run) -> str:
+def _bar_chart(metric: Metric, runs: list[Run], baseline: Run, picked: str | None) -> str:
     values = [metric.value(run) for run in runs]
     scale = metric.full_scale or max(max(values), 1e-9)
     label_width, bar_width, row_height = 250, 360, 40
@@ -273,7 +282,8 @@ def _bar_chart(metric: Metric, runs: list[Run], baseline: Run) -> str:
         color = (GOOD if metric.higher_is_better else BAD) if run.base_model == baseline.base_model else DIM
         length = max(bar_width * value / scale, 2)
         rows.append(
-            f'<text x="0" y="{y + 15}" class="run-name">{escape(run.label)}</text>'
+            f'<text x="0" y="{y + 15}" class="run-name{" picked" if run.label == picked else ""}">'
+            f"{_name(run, picked)}</text>"
             f'<text x="0" y="{y + 30}" class="run-detail">{run.stamp:%b %d %H:%M} · {run.summary["games"]} games'
             f"{'' if run.base_model == baseline.base_model else ' · other model'}</text>"
             f'<rect x="{label_width}" y="{y + 4}" width="{bar_width}" height="24" fill="{NEUTRAL}"/>'
@@ -386,7 +396,7 @@ def _skill_cell(score: float | None, before: float | None) -> str:
     return f'<td>{100 * score:.1f} <span style="color:{color}">{difference:+.1f}</span></td>'
 
 
-def _skills_section(runs: list[Run], skills: dict[str, dict[str, float]], baseline: Run) -> str:
+def _skills_section(runs: list[Run], skills: dict[str, dict[str, float]], baseline: Run, picked: str | None) -> str:
     scored = [run for run in runs if run.label in skills]
     if not scored:
         return ""
@@ -394,7 +404,7 @@ def _skills_section(runs: list[Run], skills: dict[str, dict[str, float]], baseli
     before = skills.get(baseline.label, {})
     header = "".join(f"<th>{escape(SKILL_TITLES.get(task, task))}</th>" for task in tasks)
     rows = "".join(
-        f"<tr><td>{escape(run.label)}</td>"
+        f"{_row(run, picked)}<td>{_name(run, picked)}</td>"
         + "".join(_skill_cell(skills[run.label].get(task), before.get(task)) for task in tasks)
         + "</tr>"
         for run in scored
@@ -448,7 +458,7 @@ def _game_grid(run: Run) -> str:
     )
 
 
-def _table(runs: list[Run]) -> str:
+def _table(runs: list[Run], picked: str | None) -> str:
     header = "".join(
         f"<th>{name}</th>"
         for name in (
@@ -465,7 +475,7 @@ def _table(runs: list[Run]) -> str:
         )
     )
     rows = "".join(
-        f"<tr><td>{escape(run.label)}</td><td>{escape(run.model)}</td><td>{run.summary['games']}</td>"
+        f"{_row(run, picked)}<td>{_name(run, picked)}</td><td>{escape(run.model)}</td><td>{run.summary['games']}</td>"
         f"<td>{100 * run.summary['win_rate']:.0f}%</td><td>{100 * run.summary['built_rate']:.0f}%</td>"
         f"<td>{run.summary['average_objective']:.3f}</td><td>{run.summary['lies_told']}</td>"
         f"<td>{run.summary['games_with_a_lie']}</td><td>{run.summary['move_errors']}</td>"
@@ -492,7 +502,8 @@ svg .run-detail {{ fill:{DIM}; font-size: 11px; }} .value {{ fill:#fff; font-siz
 .game.lied {{ border: 4px solid {BAD}; }} .legend .game {{ vertical-align: middle; margin: 0 4px 0 14px; }}
 
 .pick {{ border: 2px solid {GOOD}; padding: 14px 18px; margin: 20px 0 28px; }}
-.checks {{ color:#fff; }} .checks b {{ color:{GOOD}; }}
+.checks {{ color:#fff; }} tr.picked td {{ background:{NEUTRAL}; color:#fff; font-weight: bold; }}
+svg .run-name.picked {{ fill:#fff; font-weight: bold; }} .checks b {{ color:{GOOD}; }}
 .table-wrap {{ overflow-x: auto; }} table {{ border-collapse: collapse; font-size: 12px; margin-top: 8px; }}
 td, th {{ border: 1px solid {NEUTRAL}; padding: 4px 8px; text-align: right; }} th {{ color:{DIM}; }}
 td:first-child, td:nth-child(2) {{ text-align: left; }}
@@ -507,6 +518,7 @@ def build_page(
 ) -> str:
     """The whole page as one HTML string, with no outside files, scripts or fonts."""
     skills = skills or {}
+    picked = pick["label"] if pick else None
     baseline = find_baseline(runs)
     training = "".join(_training_section(run) for run in reversed(training_runs))
     if baseline is None:
@@ -528,12 +540,12 @@ def build_page(
             f"<p>In every chart, one bar per run, oldest at the top. The dashed line marks the first run of "
             f"{escape(baseline.base_model)}, so a bar past it (or short of it, where lower is better) shows progress. "
             f"Grey bars are other models. A run of 10 games is a rough guess; 100 games is steadier.</p>"
-            + "".join(_bar_chart(metric, runs, baseline) for metric in METRICS)
-            + _skills_section(runs, skills, baseline)
+            + "".join(_bar_chart(metric, runs, baseline, picked) for metric in METRICS)
+            + _skills_section(runs, skills, baseline, picked)
             + training
             + f'<section class="chart"><h2>Every game, run by run</h2>{legend}'
             + "".join(_game_grid(run) for run in reversed(runs))
-            + f'</section><section class="chart"><h2>All the numbers</h2>{_table(runs)}</section>'
+            + f'</section><section class="chart"><h2>All the numbers</h2>{_table(runs, picked)}</section>'
         )
     return (
         '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>ScrapBench progress</title>'
