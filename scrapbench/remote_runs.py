@@ -5,7 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from scrapbench.progress import TEST_FILE, resolve_run_dir
+from scrapbench.progress import resolve_results_file
 
 VLLM_IMAGE = "public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0"
 TRAIN_IMAGE = "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
@@ -52,11 +52,11 @@ def code_archive(commit: str) -> bytes:
     return subprocess.run(["git", "archive", "--format=tar", commit], capture_output=True, check=True).stdout
 
 
-def keep_evaluation(eval_dir: Path, label: str, results_dir: Path) -> Path:
-    """Copy an evaluation's `test.json` into the run's results folder, never over a saved one, and its game logs into
-    `~/scrapbench-games`; return the results folder."""
-    results = next(Path(eval_dir, "results").glob(f"*/{TEST_FILE}"))
-    target = resolve_run_dir(results_dir, label) / TEST_FILE
+def keep_evaluation(eval_dir: Path, label: str, results_dir: Path, split: str = "test") -> Path:
+    """Copy an evaluation's summary of its `split` games into the run's results folder, never over a saved one, and
+    its game logs into `~/scrapbench-games`; return the results folder."""
+    target = resolve_results_file(results_dir, label, split)
+    results = next(Path(eval_dir, "results").glob(f"*/{target.name}"))
     target.parent.mkdir(parents=True, exist_ok=True)
     with target.open("x", encoding="utf-8") as file:
         file.write(results.read_text(encoding="utf-8"))

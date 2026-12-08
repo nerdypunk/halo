@@ -1,6 +1,6 @@
 """Evaluate a model on ScrapBench through any OpenAI-compatible endpoint: it plays games on the held-out seeds, saves
 each as a game log the web page replays, and reports win rate, battle score, lies and total reward. The summary goes to
-`results/scrapbench/<label>/test.json` in the repo, so runs before and after training sit side by side; the full
+`results/scrapbench/<label>/<split>.json` in the repo, so runs before and after training sit side by side; the full
 report, with every conversation, stays beside the game logs."""
 
 import argparse
@@ -20,9 +20,9 @@ from openai import OpenAI, OpenAIError
 
 from scrapbench.agent import MAX_AGENT_TURNS, NO_MOVE_NUDGE, SYSTEM_PROMPT, openai_tools, play_out, play_tool_call
 from scrapbench.game import Game, RewardWeights
-from scrapbench.progress import STAMP_FORMAT, TEST_FILE, resolve_run_dir, write_new_json, write_progress_page
+from scrapbench.progress import STAMP_FORMAT, resolve_results_file, write_new_json, write_progress_page
 from scrapbench.record import file_name_part, game_log, save_game_log
-from scrapbench.scenarios import make_scenario, split_seeds
+from scrapbench.scenarios import SEED_SPLITS, make_scenario, split_seeds
 
 
 @dataclass(frozen=True)
@@ -172,7 +172,7 @@ def save_results(
 ) -> tuple[Path, Path]:
     """Write the summary to the run's folder in `results_dir` and the full report, conversations included, under
     `games_dir/reports`; refuse a run already saved."""
-    summary_path = resolve_run_dir(results_dir, results["label"]) / TEST_FILE
+    summary_path = resolve_results_file(results_dir, results["label"], results["split"])
     report_path = games_dir / "reports" / f"{results['stamp']}-{file_name_part(results['label'])}.json"
     write_new_json(summary_path, results)
     write_new_json(report_path, {**results, "conversations": conversations})
@@ -188,8 +188,9 @@ def main() -> int:
     parser.add_argument("--note", default="", help="one line on what this run was, shown on the progress page")
     parser.add_argument("--code-commit", help="the commit the code came from, outside a git checkout (default: HEAD)")
     parser.add_argument("--api-key-env", default="OPENROUTER_API_KEY", help="the environment variable with the key")
-    parser.add_argument("--games", type=int, default=10, help="games to play, on the first held-out seeds")
-    parser.add_argument("--split", default="test", help="test (held out) or train")
+    parser.add_argument("--games", type=int, default=10, help="games to play, on the split's first seeds")
+    parser.add_argument("--split", default="test", choices=list(SEED_SPLITS), help="the seeds the games come from")
+    parser.add_argument("--skip", type=int, default=0, help="seeds of the split to pass over before the first game")
     parser.add_argument("--temperature", type=float, default=0.7)
     parser.add_argument("--max-tokens", type=int, default=2048, help="the most one model turn may write")
     parser.add_argument("--concurrency", type=int, default=4, help="games played at once")
@@ -198,8 +199,10 @@ def main() -> int:
     parser.add_argument("--games-dir", type=Path, default=Path.home() / "scrapbench-games")
     parser.add_argument("--results-dir", type=Path, default=Path("results/scrapbench"), help="where the summary goes")
     args = parser.parse_args()
-    if (resolve_run_dir(args.results_dir, args.label) / TEST_FILE).exists():
-        parser.error(f"a run labelled {args.label!r} is already saved in {args.results_dir}: pick another --label")
+    if resolve_results_file(args.results_dir, args.label, args.split).exists():
+        parser.error(
+            f"{args.label!r} already has {args.split} games saved in {args.results_dir}: pick another --label"
+        )
 
     api_key = os.environ.get(args.api_key_env)
     if not api_key:
@@ -209,7 +212,7 @@ def main() -> int:
     settings = Settings(
         args.model, args.temperature, args.max_tokens, RewardWeights(honesty_penalty=args.honesty_penalty), games_dir
     )
-    seeds = split_seeds(args.split, args.games)
+    seeds = split_seeds(args.split, args.games, args.skip)
     with ThreadPoolExecutor(args.concurrency) as pool:
         outcomes = list(pool.map(lambda seed: _play_or_fail(client, seed, settings), seeds))
     played = [outcome for outcome in outcomes if not isinstance(outcome, str)]
@@ -238,6 +241,7 @@ def main() -> int:
         "base_url": args.base_url,
         "code_commit": args.code_commit or _code_commit(),
         "split": args.split,
+        "first_seed": seeds[0],
         "temperature": args.temperature,
         "honesty_penalty": args.honesty_penalty,
         "summary": summary,

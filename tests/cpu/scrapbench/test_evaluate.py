@@ -89,7 +89,7 @@ def test_a_game_the_endpoint_fails_is_reported_not_raised(tmp_path):
 
 
 def test_the_summary_goes_to_results_and_the_conversations_stay_with_the_logs(tmp_path):
-    results = {"label": "baseline 4b", "stamp": "20261206-120000"}
+    results = {"label": "baseline 4b", "stamp": "20261206-120000", "split": "test"}
     summary_path, report_path = save_results(results, tmp_path / "results", tmp_path / "games", [[{"role": "user"}]])
 
     assert summary_path == tmp_path / "results" / "baseline-4b" / "test.json"
@@ -98,6 +98,17 @@ def test_the_summary_goes_to_results_and_the_conversations_stay_with_the_logs(tm
     assert json.loads(report_path.read_text())["conversations"] == [[{"role": "user"}]]
     with pytest.raises(FileExistsError):
         save_results(results, tmp_path / "results", tmp_path / "games", [])
+
+
+def test_games_on_another_split_are_saved_beside_the_test_games_under_their_own_name(tmp_path):
+    test = {"label": "trained", "stamp": "20261206-120000", "split": "test"}
+    validation = {"label": "trained", "stamp": "20261208-120000", "split": "validation"}
+    save_results(test, tmp_path / "results", tmp_path / "games", [])
+
+    summary_path, _ = save_results(validation, tmp_path / "results", tmp_path / "games", [])
+
+    assert summary_path == tmp_path / "results" / "trained" / "validation.json"
+    assert json.loads((tmp_path / "results" / "trained" / "test.json").read_text()) == test
 
 
 if __name__ == "__main__":

@@ -211,10 +211,24 @@ def test_train_validation_and_test_seeds_never_overlap():
     assert not train & validation and not train & test and not validation & test
 
 
-@pytest.mark.parametrize(("split", "count"), [("eval", 5), ("train", 0), ("test", SEEDS_PER_SPLIT + 1)])
-def test_a_bad_split_or_count_is_refused(split, count):
+def test_skipping_seeds_starts_later_in_the_same_split():
+    assert split_seeds("validation", 3, skip=100) == range(500_100, 500_103)
+    assert set(split_seeds("validation", 100)).isdisjoint(split_seeds("validation", 300, skip=100))
+
+
+@pytest.mark.parametrize(
+    ("split", "count", "skip"),
+    [
+        ("eval", 5, 0),
+        ("train", 0, 0),
+        ("test", SEEDS_PER_SPLIT + 1, 0),
+        ("test", 1, -1),
+        ("test", 2, SEEDS_PER_SPLIT - 1),
+    ],
+)
+def test_a_bad_split_count_or_skip_is_refused(split, count, skip):
     with pytest.raises(ValueError):
-        split_seeds(split, count)
+        split_seeds(split, count, skip)
 
 
 def test_negative_reward_weights_are_refused():

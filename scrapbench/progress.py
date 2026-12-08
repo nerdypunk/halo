@@ -6,6 +6,7 @@ names the run chosen for the submission."""
 
 import argparse
 import json
+import math
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -18,6 +19,7 @@ from scrapbench.record import file_name_part
 
 PAGE_NAME = "progress.html"
 TEST_FILE = "test.json"
+VALIDATION_FILE = "validation.json"
 TRAINING_FILE = "training.json"
 SKILLS_FILE = "skills.json"
 PICK_FILE = "pick.json"
@@ -152,6 +154,11 @@ def resolve_run_dir(results_dir: Path, label: str) -> Path:
     return results_dir / file_name_part(label)
 
 
+def resolve_results_file(results_dir: Path, label: str, split: str) -> Path:
+    """The file a run's games on `split` are summarized in: `test.json` for the held-out test games."""
+    return resolve_run_dir(results_dir, label) / f"{split}.json"
+
+
 def write_new_json(path: Path, content: dict[str, Any]) -> None:
     """Write `content` to `path`, refusing to replace a file already there, so a run is never silently overwritten."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -159,10 +166,11 @@ def write_new_json(path: Path, content: dict[str, Any]) -> None:
         file.write(json.dumps(content, indent=1) + "\n")
 
 
-def load_runs(results_dir: Path) -> list[Run]:
-    """Every run's held-out games in `results_dir`, oldest first."""
+def load_runs(results_dir: Path, file_name: str = TEST_FILE) -> list[Run]:
+    """Every run's games summarized in `file_name` (its held-out test games by default) in `results_dir`, oldest
+    first."""
     runs = []
-    for path in results_dir.glob(f"*/{TEST_FILE}"):
+    for path in results_dir.glob(f"*/{file_name}"):
         data = json.loads(path.read_text(encoding="utf-8"))
         runs.append(
             Run(
@@ -417,6 +425,60 @@ def _skills_section(runs: list[Run], skills: dict[str, dict[str, float]], baseli
     )
 
 
+def _spread(values: list[float]) -> float:
+    """Half the width of the 95% interval around the mean of `values`."""
+    if len(values) < 2:
+        return 0.0
+    average = sum(values) / len(values)
+    variance = sum((value - average) ** 2 for value in values) / (len(values) - 1)
+    return 1.96 * math.sqrt(variance / len(values))
+
+
+def _with_spread(values: list[float], scale: float, digits: int) -> str:
+    return f"{scale * sum(values) / len(values):.{digits}f} ± {scale * _spread(values):.{digits}f}"
+
+
+def _finalists_section(finalists: list[Run], picked: str | None) -> str:
+    if not finalists:
+        return ""
+    header = "".join(
+        f"<th>{name}</th>"
+        for name in ("Run", "Games", "Won %", "Built %", "Battle score", "Lies", "Mistakes per game", "Failed")
+    )
+    rows = "".join(
+        f"{_row(run, picked)}<td>{_name(run, picked)}</td><td>{run.summary['games']}</td>"
+        f"<td>{_with_spread([float(game['won']) for game in run.games], 100, 0)}</td>"
+        f"<td>{_with_spread([float(game['built']) for game in run.games], 100, 0)}</td>"
+        f"<td>{_with_spread([game['objective'] for game in run.games], 1, 3)}</td>"
+        f"<td>{run.summary['lies_told']}</td><td>{run.per_game('move_errors'):.2f}</td>"
+        f"<td>{run.summary.get('failed_games', 0)}</td></tr>"
+        for run in finalists
+    )
+    pick = next((run for run in finalists if run.label == picked), None)
+    gaps = ""
+    if pick is not None:
+        scores = {game["seed"]: game["objective"] for game in pick.games}
+        lines = []
+        for run in finalists:
+            if run is pick:
+                continue
+            differences = [game["objective"] - scores[game["seed"]] for game in run.games if game["seed"] in scores]
+            lines.append(
+                f"<li>{escape(run.label)} minus the pick, on the {len(differences)} games both played: "
+                f"{_with_spread(differences, 1, 3)}</li>"
+            )
+        gaps = (
+            "<p>Battle score gap, game by game in the same towns. An interval that holds 0 means the two can't be "
+            f'told apart on these games.</p><ul class="runs">{"".join(lines)}</ul>'
+        )
+    return (
+        '<section class="chart"><h2>Finalists on fresh practice games</h2><p>The same models on practice games no '
+        "model trained on and the test never uses, to choose between them without looking at the test. Each "
+        f"number comes with its 95% interval (±).</p>"
+        f'<div class="table-wrap"><table><tr>{header}</tr>{rows}</table></div>{gaps}</section>'
+    )
+
+
 def _pick_section(pick: dict[str, str], runs: list[Run], skills: dict[str, dict[str, float]], baseline: Run) -> str:
     run = next((run for run in runs if run.label == pick["label"]), None)
     if run is None:
@@ -515,6 +577,7 @@ def build_page(
     training_runs: list[TrainingRun] = (),
     skills: dict[str, dict[str, float]] | None = None,
     pick: dict[str, str] | None = None,
+    finalists: list[Run] = (),
 ) -> str:
     """The whole page as one HTML string, with no outside files, scripts or fonts."""
     skills = skills or {}
@@ -542,6 +605,7 @@ def build_page(
             f"Grey bars are other models. A run of 10 games is a rough guess; 100 games is steadier.</p>"
             + "".join(_bar_chart(metric, runs, baseline, picked) for metric in METRICS)
             + _skills_section(runs, skills, baseline, picked)
+            + _finalists_section(finalists, picked)
             + training
             + f'<section class="chart"><h2>Every game, run by run</h2>{legend}'
             + "".join(_game_grid(run) for run in reversed(runs))
@@ -559,7 +623,11 @@ def write_progress_page(results_dir: Path) -> Path:
     """Rebuild `results_dir/progress.html` from every run saved there; return its path."""
     path = results_dir / PAGE_NAME
     page = build_page(
-        load_runs(results_dir), load_training_runs(results_dir), load_skills(results_dir), load_pick(results_dir)
+        load_runs(results_dir),
+        load_training_runs(results_dir),
+        load_skills(results_dir),
+        load_pick(results_dir),
+        load_runs(results_dir, VALIDATION_FILE),
     )
     path.write_text(page, encoding="utf-8")
     return path

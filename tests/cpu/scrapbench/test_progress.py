@@ -12,6 +12,7 @@ from scrapbench.progress import (
     SKILLS_FILE,
     TEST_FILE,
     TRAINING_FILE,
+    VALIDATION_FILE,
     build_page,
     find_baseline,
     load_runs,
@@ -222,3 +223,26 @@ def test_a_pick_without_saved_test_games_is_refused(tmp_path):
 
     with pytest.raises(ValueError, match="missing"):
         write_progress_page(tmp_path)
+
+
+def test_finalists_on_practice_games_show_intervals_and_the_gap_to_the_pick_game_by_game(tmp_path):
+    _runs(tmp_path)
+    for label, wins in (("after", [True, True, False, False]), ("before", [True, False, False, False])):
+        games = [_game(seed, won=won) for seed, won in enumerate(wins)]
+        summary = {"games": 4, "lies_told": 0, "move_errors": 2, "failed_games": 0}
+        content = {
+            "label": label,
+            "stamp": "20261208-120000",
+            "model": "small/model",
+            "summary": summary,
+            "games": games,
+        }
+        (tmp_path / label / VALIDATION_FILE).write_text(json.dumps(content), encoding="utf-8")
+    (tmp_path / PICK_FILE).write_text(json.dumps({"label": "after"}), "utf-8")
+
+    page = write_progress_page(tmp_path).read_text(encoding="utf-8")
+    finalists = page[page.index("Finalists on fresh practice games") :]
+
+    assert len(load_runs(tmp_path)) == 3
+    assert "<td>★ after</td><td>4</td><td>50 ± 57</td>" in finalists
+    assert "before minus the pick, on the 4 games both played: -0.125 ± 0.245" in finalists

@@ -40,13 +40,14 @@ def _recipe_slots() -> list[Kind]:
     return [kind for kind, count in RECIPE.items() for _ in range(count)]
 
 
-def split_seeds(split: str, count: int) -> range:
-    """The first `count` seeds of `split` (`train` or `test`)."""
+def split_seeds(split: str, count: int, skip: int = 0) -> range:
+    """`count` seeds of `split` (`train`, `validation` or `test`), after its first `skip`."""
     if split not in SEED_SPLITS:
         raise ValueError(f"split must be one of {', '.join(SEED_SPLITS)}, got {split!r}")
-    if not 0 < count <= SEEDS_PER_SPLIT:
-        raise ValueError(f"count must be from 1 to {SEEDS_PER_SPLIT}, got {count}")
-    return range(SEED_SPLITS[split], SEED_SPLITS[split] + count)
+    if count <= 0 or skip < 0 or skip + count > SEEDS_PER_SPLIT:
+        raise ValueError(f"skip + count must fit in the split's {SEEDS_PER_SPLIT} seeds, got {skip} + {count}")
+    first = SEED_SPLITS[split] + skip
+    return range(first, first + count)
 
 
 def make_scenario(seed: int) -> Scenario:

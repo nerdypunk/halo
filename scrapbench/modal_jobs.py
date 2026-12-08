@@ -27,7 +27,7 @@ from modal.volume import FileEntryType
 from scrapbench.progress import (
     SKILLS_FILE,
     STAMP_FORMAT,
-    TEST_FILE,
+    resolve_results_file,
     resolve_run_dir,
     save_training_history,
     write_new_json,
@@ -45,6 +45,7 @@ from scrapbench.remote_runs import (
     committed_commit,
     keep_evaluation,
 )
+from scrapbench.scenarios import SEED_SPLITS
 
 GPU = "H100"  # Modal may place it on an H200 at the H100 price
 VOLUME_NAME = "scrapbench-runs"
@@ -336,15 +337,17 @@ def _start_server(served: str, run: str, checkpoint: str, from_run: str) -> subp
 
 
 @app.function(image=vllm_image, gpu=GPU, volumes={VOL: volume}, cpu=8, memory=32768, timeout=4 * 3600)
-def evaluate_run(run: str, commit: str, label: str, note: str, games: int, checkpoint: str, from_run: str) -> None:
-    out = Path(VOL, "runs", run, "eval")
+def evaluate_run(
+    run: str, commit: str, label: str, note: str, games: int, checkpoint: str, from_run: str, split: str, skip: int
+) -> None:
+    out = Path(VOL, "runs", run, _eval_folder(split, skip, games))
     served = f"scrapbench-{run}"
     _unpack_code(commit, EVAL_CODE)
     server = _start_server(served, run, checkpoint, from_run)
     try:
         url = f"http://localhost:{SERVER_PORT}"
         _run(["python3", "-m", "scrapbench.wait_for_server", url], cwd=EVAL_CODE)
-        _step("playing the test games")
+        _step(f"playing {games} {split} games")
         _run(
             [
                 "python3",
@@ -366,6 +369,10 @@ def evaluate_run(run: str, commit: str, label: str, note: str, games: int, check
                 commit,
                 "--games",
                 str(games),
+                "--split",
+                split,
+                "--skip",
+                str(skip),
                 "--concurrency",
                 "16",
                 "--request-timeout",
@@ -556,16 +563,25 @@ def merge(args: argparse.Namespace) -> int:
     return 0
 
 
+def _eval_folder(split: str, skip: int, games: int) -> str:
+    """The run's folder on the Volume for one evaluation: `eval` for its held-out test games."""
+    return "eval" if split == "test" and skip == 0 else f"eval-{split}-{skip}-{games}"
+
+
 def _bring_back(args: argparse.Namespace, record: dict) -> None:
-    """The run's results into the repo and its adapter beside the other trained models, never over a saved one."""
+    """The run's results into the repo and, after its test games, its adapter beside the other trained models,
+    never over a saved one."""
     models_dir = Path.home() / "scrapbench-models" / args.label
-    if models_dir.exists():
+    if args.split == "test" and models_dir.exists():
         sys.exit(f"{models_dir} already exists.")
     with tempfile.TemporaryDirectory() as tmp:
-        prefix = f"runs/{args.run}/eval/"
+        prefix = f"runs/{args.run}/{_eval_folder(args.split, args.skip, args.games)}/"
         for path in _files(prefix):
             _download(path, Path(tmp) / path.removeprefix(prefix))
-        results = keep_evaluation(Path(tmp), args.label, args.results_dir)
+        results = keep_evaluation(Path(tmp), args.label, args.results_dir, args.split)
+    if args.split != "test":
+        sys.stdout.write(f"Results in {results}, page in {write_progress_page(args.results_dir)}\n")
+        return
     checkpoints = sorted(
         {path.split("/")[3] for path in _files(f"runs/{args.run}/lora/") if "checkpoint-" in path},
         key=lambda name: int(name.removeprefix("checkpoint-")),
@@ -591,20 +607,22 @@ def evaluate(args: argparse.Namespace) -> int:
         sys.exit(f"runs/{args.run} has no {checkpoint}.")
     if not checkpoint and not _files(f"runs/{args.run}/merged/"):
         sys.exit(f"runs/{args.run} has no merged model: did its training finish? Test a step with --checkpoint.")
-    if (resolve_run_dir(args.results_dir, args.label) / TEST_FILE).exists():
-        sys.exit(f"A run labelled {args.label!r} is already saved in {args.results_dir}: pick another --label.")
-    if _files(f"runs/{args.run}/eval/"):
+    if resolve_results_file(args.results_dir, args.label, args.split).exists():
+        sys.exit(f"{args.label!r} already has {args.split} games saved in {args.results_dir}: pick another --label.")
+    if _files(f"runs/{args.run}/{_eval_folder(args.split, args.skip, args.games)}/"):
         sys.stdout.write(f"runs/{args.run} was already evaluated; bringing the results back.\n")
         _bring_back(args, record)
         return 0
     commit = committed_commit()
-    sys.stdout.write(f"Evaluating runs/{args.run} on {args.games} test games: one {GPU}, at most {args.hours} h.\n")
+    sys.stdout.write(
+        f"Evaluating runs/{args.run} on {args.games} {args.split} games: one {GPU}, at most {args.hours} h.\n"
+    )
     if args.dry_run:
         return 0
     _upload_code(commit)
     with modal.enable_output(), app.run(detach=True):
         evaluate_run.with_options(timeout=int(args.hours * 3600)).remote(
-            args.run, commit, args.label, args.note, args.games, checkpoint, record["from_run"]
+            args.run, commit, args.label, args.note, args.games, checkpoint, record["from_run"], args.split, args.skip
         )
     _bring_back(args, record)
     return 0
@@ -668,7 +686,9 @@ def main() -> int:
     evaluate_parser.add_argument("--run", required=True, help="the trained run's name on the Volume")
     evaluate_parser.add_argument("--label", required=True, help="the run's name on the progress page")
     evaluate_parser.add_argument("--note", required=True, help="one line on what the run was")
-    evaluate_parser.add_argument("--games", type=int, default=100, help="test games to play")
+    evaluate_parser.add_argument("--games", type=int, default=100, help="games to play")
+    evaluate_parser.add_argument("--split", default="test", choices=list(SEED_SPLITS), help="the seeds they come from")
+    evaluate_parser.add_argument("--skip", type=int, default=0, help="seeds of the split to pass over first")
     evaluate_parser.add_argument(
         "--checkpoint", type=int, help="test this saved step as an adapter on its run's start"
     )
