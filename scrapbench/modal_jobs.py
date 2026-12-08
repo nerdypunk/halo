@@ -25,6 +25,7 @@ import modal.exception
 from modal.volume import FileEntryType
 
 from scrapbench.progress import (
+    SKILLS_FILE,
     STAMP_FORMAT,
     TEST_FILE,
     resolve_run_dir,
@@ -62,7 +63,6 @@ VLLM_ENV = "/opt/vllm-env"
 VLLM_SITE = f"{VLLM_ENV}/lib/python3.12/site-packages"
 VLLM_START_ATTEMPTS, VLLM_START_PAUSE_SECONDS = 180, 10
 VOLUME_COMMIT_SECONDS = 900
-SKILLS_FILE = "skills.json"
 LM_EVAL = "lm-eval[api,ifeval]==0.4.13"
 CLIENT_ENV = "/opt/clients"
 CHAT_MIXES = "chat-mix"  # the Volume folder of make_chat_mix's datasets
@@ -645,7 +645,7 @@ def skills(args: argparse.Namespace) -> int:
     stamp = time.strftime(STAMP_FORMAT)
     content = {"label": args.label, "stamp": stamp, "model": model, "lm_eval": LM_EVAL, "headline": headline}
     write_new_json(path, {**content, "scores": scores})
-    sys.stdout.write(f"Saved {path}\n")
+    sys.stdout.write(f"Saved {path}, page in {write_progress_page(args.results_dir)}\n")
     return 0
 
 

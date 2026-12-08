@@ -954,5 +954,19 @@
    "episode/turns": 17.4375,
    "episode/length_cutoff_turns": 0.21875
   }
+ ],
+ "checks": [
+  {
+   "step": 0.0,
+   "reward": 0.21504700183868408
+  },
+  {
+   "step": 25.0,
+   "reward": 0.22144698351621628
+  },
+  {
+   "step": 50.0,
+   "reward": 0.2070000097155571
+  }
  ]
 }

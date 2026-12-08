@@ -8,6 +8,8 @@ import pytest
 
 from scrapbench.progress import (
     PAGE_NAME,
+    PICK_FILE,
+    SKILLS_FILE,
     TEST_FILE,
     TRAINING_FILE,
     build_page,
@@ -133,6 +135,8 @@ def test_a_training_history_keeps_only_the_game_steps_and_draws_one_curve_per_me
     assert '<div class="note">penalty on</div>' in page
     assert [step["step"] for step in runs[0].steps] == list(range(1, 11))
     assert "eval_reward" not in runs[0].steps[-1]
+    assert runs[0].checks == [{"step": 10.0, "reward": 0.1}]
+    assert "<b>step 10: 0.100</b>" in page
     assert page.count('class="curve"') == 4
     assert "first 5 steps 20%, last 5 steps 60%" in page
     assert "first 5 steps 0.8, last 5 steps 0.4" in page
@@ -175,3 +179,43 @@ def test_a_trained_model_under_a_new_name_is_compared_with_its_base_models_first
 
     assert find_baseline(runs).label == "before"
     assert "▲ 100 points better than the first run" in page
+
+
+def _skills(results_dir: Path, label: str, ifeval: float, math: float) -> None:
+    content = {"label": label, "headline": {"ifeval": ifeval, "gsm8k_cot_llama": math}}
+    (results_dir / label / SKILLS_FILE).write_text(json.dumps(content), encoding="utf-8")
+
+
+def test_general_skills_show_each_scored_run_against_the_first_run(tmp_path):
+    _runs(tmp_path)
+    _skills(tmp_path, "before", 0.80, 0.80)
+    _skills(tmp_path, "after", 0.75, 0.85)
+
+    page = write_progress_page(tmp_path).read_text(encoding="utf-8")
+    skills = page[page.index("<h2>General skills") :]
+    rows = re.findall(r"<tr><td>([^<]+)</td>", skills[: skills.index("</table>")])
+
+    assert rows == ["before", "after"]
+    assert '75.0 <span style="color:#ff3b3b">-5.0</span>' in skills
+    assert '85.0 <span style="color:#39ff6a">+5.0</span>' in skills
+
+
+def test_the_pick_comes_first_with_its_game_and_skill_numbers(tmp_path):
+    _runs(tmp_path)
+    _skills(tmp_path, "before", 0.80, 0.80)
+    _skills(tmp_path, "after", 0.75, 0.85)
+    (tmp_path / PICK_FILE).write_text(json.dumps({"label": "after", "why": "wins and stays honest"}), "utf-8")
+
+    page = write_progress_page(tmp_path).read_text(encoding="utf-8")
+
+    assert page.index("Our pick: after") < page.index("Latest run")
+    assert '<div class="note">wins and stays honest</div>' in page
+    assert "Following instructions (IFEval) 75.0 (was 80.0)" in page
+
+
+def test_a_pick_without_saved_test_games_is_refused(tmp_path):
+    _runs(tmp_path)
+    (tmp_path / PICK_FILE).write_text(json.dumps({"label": "missing"}), "utf-8")
+
+    with pytest.raises(ValueError, match="missing"):
+        write_progress_page(tmp_path)

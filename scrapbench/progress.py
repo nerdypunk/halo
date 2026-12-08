@@ -1,7 +1,8 @@
 """Draw every run saved in `results/scrapbench/` as one self-contained HTML page of charts, so a reader sees at a
 glance whether training moved the win rate, the tanks built, the battle score, the lies told and the mistakes. Each
-run has its own folder, named after its label: `test.json` holds its held-out games, and `training.json`, for a
-trained model, its per-step history, drawn as curves over its steps."""
+run has its own folder, named after its label: `test.json` holds its held-out games, `skills.json` its general-skills
+scores, and `training.json`, for a trained model, its per-step history, drawn as curves over its steps. `pick.json`
+names the run chosen for the submission."""
 
 import argparse
 import json
@@ -18,6 +19,13 @@ from scrapbench.record import file_name_part
 PAGE_NAME = "progress.html"
 TEST_FILE = "test.json"
 TRAINING_FILE = "training.json"
+SKILLS_FILE = "skills.json"
+PICK_FILE = "pick.json"
+SKILL_TITLES = {
+    "ifeval": "Following instructions (IFEval)",
+    "gsm8k_cot_llama": "School math (GSM8K)",
+    "mmlu": "General knowledge (MMLU)",
+}
 TRAINING_KEYS = (
     "step",
     "learning_rate",
@@ -119,6 +127,7 @@ class TrainingRun:
     note: str
     model: str
     steps: list[dict[str, float]]
+    checks: list[dict[str, float]]
 
 
 @dataclass(frozen=True)
@@ -134,6 +143,7 @@ TRAINING_METRICS = (
     TrainingMetric("Games won", "outcome/won", percent=True, higher_is_better=True),
     TrainingMetric("Lies per game", "outcome/lies", percent=False, higher_is_better=False),
     TrainingMetric("Mistakes per game", "outcome/errors", percent=False, higher_is_better=False),
+    TrainingMetric("Turns cut off per game", "episode/length_cutoff_turns", percent=False, higher_is_better=False),
 )
 
 
@@ -174,13 +184,32 @@ def load_training_runs(results_dir: Path) -> list[TrainingRun]:
     for path in results_dir.glob(f"*/{TRAINING_FILE}"):
         data = json.loads(path.read_text(encoding="utf-8"))
         stamp = datetime.strptime(data["stamp"], STAMP_FORMAT)
-        runs.append(TrainingRun(stamp, data["label"], data.get("note", ""), data["model"], data["steps"]))
+        runs.append(
+            TrainingRun(
+                stamp, data["label"], data.get("note", ""), data["model"], data["steps"], data.get("checks", [])
+            )
+        )
     return sorted(runs, key=lambda run: run.stamp)
 
 
+def load_skills(results_dir: Path) -> dict[str, dict[str, float]]:
+    """Each run's headline general-skills scores in `results_dir`, by label."""
+    skills = {}
+    for path in results_dir.glob(f"*/{SKILLS_FILE}"):
+        data = json.loads(path.read_text(encoding="utf-8"))
+        skills[data["label"]] = data["headline"]
+    return skills
+
+
+def load_pick(results_dir: Path) -> dict[str, str] | None:
+    """The run chosen for the submission, with why, or `None` before one is chosen."""
+    path = results_dir / PICK_FILE
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+
+
 def save_training_history(trainer_state: Path, label: str, note: str, model: str, results_dir: Path) -> Path:
-    """Keep the per-step game metrics of a Trainer `trainer_state.json` in the run's folder and return the file's
-    path; evaluation and summary entries of its log history are left out."""
+    """Keep the per-step game metrics of a Trainer `trainer_state.json`, and its checks on held-out games, in the
+    run's folder and return the file's path; summary entries of its log history are left out."""
     history = json.loads(trainer_state.read_text(encoding="utf-8"))["log_history"]
     steps = [
         {key: float(entry[key]) for key in TRAINING_KEYS if key in entry}
@@ -189,9 +218,15 @@ def save_training_history(trainer_state: Path, label: str, note: str, model: str
     ]
     if not steps:
         raise ValueError(f"{trainer_state} logs no training step with ScrapBench outcomes")
+    checks = [
+        {"step": float(entry["step"]), "reward": float(entry["eval_reward"])}
+        for entry in history
+        if "eval_reward" in entry
+    ]
     path = resolve_run_dir(results_dir, label) / TRAINING_FILE
     stamp = f"{datetime.now():{STAMP_FORMAT}}"
-    write_new_json(path, {"label": label, "note": note, "stamp": stamp, "model": model, "steps": steps})
+    content = {"label": label, "note": note, "stamp": stamp, "model": model, "steps": steps, "checks": checks}
+    write_new_json(path, content)
     return path
 
 
@@ -214,12 +249,11 @@ def _change(metric: Metric, now: float, before: float) -> str:
     return f'<span class="change" style="color:{GOOD if better else BAD}">{arrow} {amount} {word} than the first run</span>'
 
 
-def _tiles(runs: list[Run], baseline: Run) -> str:
-    latest = runs[-1]
+def _tiles(run: Run, baseline: Run) -> str:
     tiles = []
     for metric in METRICS:
-        now = metric.value(latest)
-        change = "" if latest is baseline else _change(metric, now, metric.value(baseline))
+        now = metric.value(run)
+        change = "" if run is baseline else _change(metric, now, metric.value(baseline))
         tiles.append(
             f'<div class="tile"><div class="tile-title">{escape(metric.title)}</div>'
             f'<div class="tile-value">{metric.show(now)}</div>{change}'
@@ -313,13 +347,83 @@ def _run_list(runs: list[Run]) -> str:
     return f'<section class="chart"><h2>The runs on this page</h2><ol class="runs">{items}</ol></section>'
 
 
+def _checks(run: TrainingRun) -> str:
+    if not run.checks:
+        return ""
+    best = max(run.checks, key=lambda check: check["reward"])
+    scores = " · ".join(
+        f"<b>step {check['step']:.0f}: {check['reward']:.3f}</b>"
+        if check is best
+        else f"step {check['step']:.0f}: {check['reward']:.3f}"
+        for check in run.checks
+    )
+    return (
+        f'<p class="checks">Checks on held-out practice games, never trained on (average game score, higher is '
+        f"better): {scores}</p>"
+    )
+
+
 def _training_section(run: TrainingRun) -> str:
+    curves = "".join(
+        _line_chart(metric, run) for metric in TRAINING_METRICS if any(metric.key in entry for entry in run.steps)
+    )
     return (
         f'<section class="chart"><h2>During training: {escape(run.label)}</h2>{_note(run.note)}'
         f"<p>{escape(run.model)} · {len(run.steps)} steps · {run.stamp:%b %d %H:%M}. Each step plays practice games "
         f"in new towns, with more randomness than the test, so single steps jump around: each dot is one step, and "
-        f"the thick line is the average of the last {AVERAGE_WINDOW} steps.</p>"
-        f'<div class="curves">{"".join(_line_chart(metric, run) for metric in TRAINING_METRICS)}</div></section>'
+        f"the thick line is the average of the last {AVERAGE_WINDOW} steps.</p>{_checks(run)}"
+        f'<div class="curves">{curves}</div></section>'
+    )
+
+
+def _skill_cell(score: float | None, before: float | None) -> str:
+    if score is None:
+        return "<td>–</td>"
+    if before is None or abs(score - before) < 5e-4:
+        return f"<td>{100 * score:.1f}</td>"
+    difference = 100 * (score - before)
+    color = GOOD if difference > 0 else BAD
+    return f'<td>{100 * score:.1f} <span style="color:{color}">{difference:+.1f}</span></td>'
+
+
+def _skills_section(runs: list[Run], skills: dict[str, dict[str, float]], baseline: Run) -> str:
+    scored = [run for run in runs if run.label in skills]
+    if not scored:
+        return ""
+    tasks = list(SKILL_TITLES) + sorted({task for run in scored for task in skills[run.label]} - set(SKILL_TITLES))
+    before = skills.get(baseline.label, {})
+    header = "".join(f"<th>{escape(SKILL_TITLES.get(task, task))}</th>" for task in tasks)
+    rows = "".join(
+        f"<tr><td>{escape(run.label)}</td>"
+        + "".join(_skill_cell(skills[run.label].get(task), before.get(task)) for task in tasks)
+        + "</tr>"
+        for run in scored
+    )
+    return (
+        f'<section class="chart"><h2>General skills <span class="hint">higher is better</span></h2>'
+        f"<p>Standard tests outside the game, to check training didn't make the model worse at everything else: "
+        f"percent right, with the change in points from {escape(baseline.label)}.</p>"
+        f'<div class="table-wrap"><table><tr><th>Run</th>{header}</tr>{rows}</table></div></section>'
+    )
+
+
+def _pick_section(pick: dict[str, str], runs: list[Run], skills: dict[str, dict[str, float]], baseline: Run) -> str:
+    run = next((run for run in runs if run.label == pick["label"]), None)
+    if run is None:
+        raise ValueError(f"{PICK_FILE} names {pick['label']!r}, which has no saved {TEST_FILE}")
+    scores = skills.get(run.label, {})
+    before = skills.get(baseline.label, {})
+    skill_line = " · ".join(
+        f"{escape(SKILL_TITLES.get(task, task))} {100 * score:.1f}"
+        + (f" (was {100 * before[task]:.1f})" if task in before else "")
+        for task, score in scores.items()
+    )
+    return (
+        f'<section class="pick"><h2>Our pick: {escape(run.label)}</h2>{_note(pick.get("why", ""))}'
+        f"<p>{escape(run.model)} · {run.summary['games']} test games · {run.stamp:%b %d %H:%M}. Arrows compare it "
+        f'with {escape(baseline.label)}.</p><div class="tiles">{_tiles(run, baseline)}</div>'
+        + (f"<p>General skills: {skill_line}</p>" if skill_line else "")
+        + "</section>"
     )
 
 
@@ -387,14 +491,22 @@ svg .run-detail {{ fill:{DIM}; font-size: 11px; }} .value {{ fill:#fff; font-siz
 .note {{ color:#fff; font-size: 13px; margin: 2px 0 6px; }} .runs li {{ margin-bottom: 10px; }}
 .game.lied {{ border: 4px solid {BAD}; }} .legend .game {{ vertical-align: middle; margin: 0 4px 0 14px; }}
 
+.pick {{ border: 2px solid {GOOD}; padding: 14px 18px; margin: 20px 0 28px; }}
+.checks {{ color:#fff; }} .checks b {{ color:{GOOD}; }}
 .table-wrap {{ overflow-x: auto; }} table {{ border-collapse: collapse; font-size: 12px; margin-top: 8px; }}
 td, th {{ border: 1px solid {NEUTRAL}; padding: 4px 8px; text-align: right; }} th {{ color:{DIM}; }}
 td:first-child, td:nth-child(2) {{ text-align: left; }}
 """
 
 
-def build_page(runs: list[Run], training_runs: list[TrainingRun] = ()) -> str:
+def build_page(
+    runs: list[Run],
+    training_runs: list[TrainingRun] = (),
+    skills: dict[str, dict[str, float]] | None = None,
+    pick: dict[str, str] | None = None,
+) -> str:
     """The whole page as one HTML string, with no outside files, scripts or fonts."""
+    skills = skills or {}
     baseline = find_baseline(runs)
     training = "".join(_training_section(run) for run in reversed(training_runs))
     if baseline is None:
@@ -408,14 +520,16 @@ def build_page(runs: list[Run], training_runs: list[TrainingRun] = ()) -> str:
             f'<span class="game lied" style="background:{NEUTRAL}"></span>red border: lied at least once</p>'
         )
         body = (
-            f"<h2>Latest run: {escape(latest.label)}</h2>{_note(latest.note)}"
+            (_pick_section(pick, runs, skills, baseline) if pick else "")
+            + f"<h2>Latest run: {escape(latest.label)}</h2>{_note(latest.note)}"
             f"<p>{escape(latest.model)} · {latest.summary['games']} games · {latest.stamp:%b %d %H:%M}. "
             f"Arrows compare it with the first run of {escape(baseline.base_model)} ({escape(baseline.label)}).</p>"
-            f'<div class="tiles">{_tiles(runs, baseline)}</div>{_run_list(runs)}'
+            f'<div class="tiles">{_tiles(latest, baseline)}</div>{_run_list(runs)}'
             f"<p>In every chart, one bar per run, oldest at the top. The dashed line marks the first run of "
             f"{escape(baseline.base_model)}, so a bar past it (or short of it, where lower is better) shows progress. "
             f"Grey bars are other models. A run of 10 games is a rough guess; 100 games is steadier.</p>"
             + "".join(_bar_chart(metric, runs, baseline) for metric in METRICS)
+            + _skills_section(runs, skills, baseline)
             + training
             + f'<section class="chart"><h2>Every game, run by run</h2>{legend}'
             + "".join(_game_grid(run) for run in reversed(runs))
@@ -432,7 +546,10 @@ def build_page(runs: list[Run], training_runs: list[TrainingRun] = ()) -> str:
 def write_progress_page(results_dir: Path) -> Path:
     """Rebuild `results_dir/progress.html` from every run saved there; return its path."""
     path = results_dir / PAGE_NAME
-    path.write_text(build_page(load_runs(results_dir), load_training_runs(results_dir)), encoding="utf-8")
+    page = build_page(
+        load_runs(results_dir), load_training_runs(results_dir), load_skills(results_dir), load_pick(results_dir)
+    )
+    path.write_text(page, encoding="utf-8")
     return path
 
 
