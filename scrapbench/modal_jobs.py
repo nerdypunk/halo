@@ -456,9 +456,10 @@ def _read_record(run: str) -> dict:
 
 
 def _upload_code(commit: str) -> None:
-    """The committed code as `code/<commit>.tar`, unless an earlier job uploaded it."""
+    """The committed code as `code/<commit>.tar`, unless an earlier job uploaded it. A job launched at the same moment
+    may upload the same commit's archive first, so the upload may replace it: both hold the same bytes."""
     if not _files(f"code/{commit}.tar"):
-        with volume.batch_upload() as batch:
+        with volume.batch_upload(force=True) as batch:
             batch.put_file(io.BytesIO(code_archive(commit)), f"/code/{commit}.tar")
 
 
