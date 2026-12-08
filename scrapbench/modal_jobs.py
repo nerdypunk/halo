@@ -1,6 +1,7 @@
-"""Copy-train (SFT) and evaluate ScrapBench on Modal, keeping every run on the Volume `scrapbench-runs` under
-`runs/<run>/`. `sft` makes the scripted player's dataset, trains a LoRA on one H100 with Halo's SFT script and merges
-it. `evaluate` serves a merged model or one saved step, plays the held-out games and brings the results back. The
+"""Train and evaluate ScrapBench on Modal, keeping every run on the Volume `scrapbench-runs` under `runs/<run>/`.
+`sft` makes the scripted player's dataset, trains a LoRA on one H100 with Halo's SFT script and merges it. `grpo` runs
+environmental GRPO in one container on two H100s, vLLM on one and the trainer on the other, and merges the result.
+`evaluate` serves a merged model or one saved step, plays the held-out games and brings the results back. The
 committed checkout replaces the image's `/workspace`, as on Hugging Face Jobs. From the repo root:
 `uv run --no-project --python 3.12 --with modal python -m scrapbench.modal_jobs <command> ...`."""
 
@@ -12,7 +13,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import urllib.request
 from pathlib import Path
 
 import modal
@@ -23,6 +26,8 @@ from scrapbench.progress import TEST_FILE, resolve_run_dir, save_training_histor
 from scrapbench.remote_runs import (
     ADAPTER_FILES,
     MODEL,
+    NCCL_ENV,
+    ROLLOUT_FLAGS,
     SERVE_FLAGS,
     TRAIN_IMAGE,
     VLLM_IMAGE,
@@ -41,6 +46,13 @@ SERVER_PORT = 8000  # SERVE_FLAGS' --port
 MAX_LORA_RANK = 64
 RUN_RECORD = "run.json"
 SFT_CONFIG = "examples/sft/qwen3/qwen3-4b-scrapbench-scripted-lora.yaml"
+GRPO_CONFIG = "examples/grpo/environmental/qwen3/qwen3-4b-scrapbench.yaml"
+GRPO_GPUS = f"{GPU}:2"
+VLLM_GPU, TRAINER_GPU = "0", "1"
+VLLM_ENV = "/opt/vllm-env"
+VLLM_SITE = f"{VLLM_ENV}/lib/python3.12/site-packages"
+VLLM_START_ATTEMPTS, VLLM_START_PAUSE_SECONDS = 180, 10
+VOLUME_COMMIT_SECONDS = 900
 # The builder Halo's Modal guide asks for: older ones cannot read the Python of Halo's vLLM image.
 IMAGE_BUILDER_VERSION = "2025.06"
 
@@ -63,6 +75,32 @@ vllm_image = (
         f"python3 -m pip install --no-cache-dir 'modal=={modal.__version__}'",
     )
     .env({"HF_HOME": "/tmp/hf"})
+    .add_local_python_source("scrapbench")
+)
+# The trainer image plus the vLLM image's packages and patches in their own environment, so vLLM and the trainer share
+# one container and sync weights over localhost (Halo's two-image layout, combined as Halo's pull request 447 does).
+# `vllm-serve` starts vLLM with the vLLM image's settings; PYTHONSAFEPATH keeps the checkout off vLLM's import path.
+grpo_image = (
+    modal.Image.from_registry(TRAIN_IMAGE)
+    .entrypoint([])
+    .run_commands(f"python3 -m venv --without-pip {VLLM_ENV}")
+    .dockerfile_commands(
+        [
+            f"COPY --from={VLLM_IMAGE} /usr/local/lib/python3.12/dist-packages {VLLM_SITE}",
+            f"COPY --from={VLLM_IMAGE} /opt/vllm_patches /opt/vllm_patches",
+            f"COPY --from={VLLM_IMAGE} /opt/nccl_compat /opt/nccl_compat",
+        ]
+    )
+    .run_commands(
+        "printf '%s\\n' '#!/bin/bash' "
+        "'export PYTHONPATH=/opt/vllm_patches:/opt/nccl_compat PYTHONSAFEPATH=1' "
+        f"'export VLLM_NCCL_SO_PATH={VLLM_SITE}/nvidia/nccl/lib/libnccl.so.2' "
+        "'export VLLM_USE_V2_MODEL_RUNNER=1 VLLM_ENFORCE_STRICT_TOOL_CALLING=0 VLLM_SERVER_DEV_MODE=1' "
+        "'export VLLM_ALLOW_RUNTIME_LORA_UPDATING=True' "
+        f"'exec {VLLM_ENV}/bin/python -m vllm.entrypoints.cli.main serve \"$@\"' "
+        "> /usr/local/bin/vllm-serve && chmod +x /usr/local/bin/vllm-serve"
+    )
+    .env({"HF_HOME": "/tmp/hf", "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True", **NCCL_ENV})
     .add_local_python_source("scrapbench")
 )
 app = modal.App("scrapbench")
@@ -148,6 +186,83 @@ def train_sft(run: str, config: str, commit: str, overrides: list[str]) -> None:
         )
         _merge_final_checkpoint(run_dir)
     finally:
+        volume.commit()
+
+
+def _wait_for_vllm(server: subprocess.Popen, url: str) -> None:
+    """Return once vLLM answers on `url`; raise if it exits first or never answers."""
+    for attempt in range(VLLM_START_ATTEMPTS):
+        if server.poll() is not None:
+            raise RuntimeError(f"vLLM exited with code {server.returncode} before it answered")
+        try:
+            urllib.request.urlopen(f"{url}/health", timeout=5)
+            return
+        except OSError:
+            if attempt % 6 == 0:
+                _step("vLLM is not up yet")
+            time.sleep(VLLM_START_PAUSE_SECONDS)
+    raise RuntimeError(f"vLLM never answered on {url}")
+
+
+def _stop(server: subprocess.Popen) -> None:
+    """Stop vLLM, killing it if it has not exited a minute after being asked; frees its GPU for the merge."""
+    if server.poll() is not None:
+        return
+    server.terminate()
+    try:
+        server.wait(timeout=60)
+    except subprocess.TimeoutExpired:
+        server.kill()
+        server.wait()
+
+
+def _commit_every(seconds: int, stop: threading.Event) -> None:
+    """Commit the Volume every `seconds` until `stop` is set, so a run cut off by its timeout keeps its checkpoints."""
+    while not stop.wait(seconds):
+        volume.commit()
+
+
+@app.function(image=grpo_image, gpu=GRPO_GPUS, volumes={VOL: volume}, cpu=16, memory=98304, timeout=8 * 3600)
+def train_grpo(run: str, config: str, commit: str, overrides: list[str], from_run: str) -> None:
+    run_dir = Path(VOL, "runs", run)
+    stop_commits = threading.Event()
+    threading.Thread(target=_commit_every, args=(VOLUME_COMMIT_SECONDS, stop_commits), daemon=True).start()
+    server = None
+    try:
+        _unpack_code(commit, CODE)
+        start = _start_model(from_run)
+        _step(f"starting vLLM on GPU {VLLM_GPU}")
+        server = subprocess.Popen(
+            ["vllm-serve", start, *SERVE_FLAGS, *ROLLOUT_FLAGS],
+            env={**os.environ, "CUDA_VISIBLE_DEVICES": VLLM_GPU},
+            cwd="/",
+        )
+        url = f"http://localhost:{SERVER_PORT}"
+        _wait_for_vllm(server, url)
+        _step("making the dataset")
+        _run(["python", "-m", "scrapbench.make_dataset"])
+        _step(f"training on GPU {TRAINER_GPU}")
+        _run_logged(
+            [
+                "python",
+                "-m",
+                "scrapbench.train",
+                config,
+                f"--model_name_or_path={start}",
+                f"--output_dir={run_dir / 'lora'}",
+                f"--rollout_server_url={url}",
+                "--report_to=none",
+                *overrides,
+            ],
+            run_dir / "train.log",
+            env={"CUDA_VISIBLE_DEVICES": TRAINER_GPU},
+        )
+        _stop(server)
+        _merge_final_checkpoint(run_dir)
+    finally:
+        if server is not None:
+            _stop(server)
+        stop_commits.set()
         volume.commit()
 
 
@@ -248,6 +363,27 @@ def _check_new_run(args: argparse.Namespace) -> str:
     return committed_commit()
 
 
+def grpo(args: argparse.Namespace) -> int:
+    commit = _check_new_run(args)
+    if args.from_run and not _files(f"runs/{args.from_run}/merged/"):
+        sys.exit(f"runs/{args.from_run} on the Volume {VOLUME_NAME} has no merged model to start from.")
+    sys.stdout.write(
+        f"GRPO run {args.run}: commit {commit[:8]}, {args.config} {' '.join(args.overrides)}\n"
+        f"Starting from {f'runs/{args.from_run}/merged' if args.from_run else MODEL}.\n"
+        f"{GRPO_GPUS} in one container (vLLM + trainer), at most {args.hours} h. "
+        f"Results go to {VOLUME_NAME}:/runs/{args.run}/\n"
+    )
+    if args.dry_run:
+        return 0
+    record = {"method": "grpo", "commit": commit, "config": args.config, "from_run": args.from_run or ""}
+    _upload_run(args.run, commit, record)
+    with modal.enable_output(), app.run(detach=True):
+        train_grpo.with_options(timeout=int(args.hours * 3600)).remote(
+            args.run, args.config, commit, args.overrides, args.from_run or ""
+        )
+    return 0
+
+
 def sft(args: argparse.Namespace) -> int:
     commit = _check_new_run(args)
     sys.stdout.write(
@@ -323,6 +459,12 @@ def main() -> int:
     sft_parser.add_argument("--config", default=SFT_CONFIG)
     sft_parser.add_argument("overrides", nargs="*", help="training config overrides after --, such as --max_steps=3")
     sft_parser.add_argument("--hours", type=float, default=3.0, help="the longest the job may run")
+    grpo_parser = commands.add_parser("grpo", help="train with environmental GRPO and merge the result")
+    grpo_parser.add_argument("--run", required=True, help="the run's name: its folder on the Volume")
+    grpo_parser.add_argument("--config", default=GRPO_CONFIG)
+    grpo_parser.add_argument("--from-run", help="start from this finished run's merged model, not the base model")
+    grpo_parser.add_argument("overrides", nargs="*", help="training config overrides after --, such as --max_steps=3")
+    grpo_parser.add_argument("--hours", type=float, default=6.0, help="the longest the job may run")
     evaluate_parser = commands.add_parser("evaluate", help="test a trained run and bring its results back")
     evaluate_parser.add_argument("--run", required=True, help="the trained run's name on the Volume")
     evaluate_parser.add_argument("--label", required=True, help="the run's name on the progress page")
@@ -333,10 +475,10 @@ def main() -> int:
     )
     evaluate_parser.add_argument("--results-dir", type=Path, default=Path("results/scrapbench"))
     evaluate_parser.add_argument("--hours", type=float, default=2.0, help="the longest the job may run")
-    for sub in (sft_parser, evaluate_parser):
+    for sub in (sft_parser, grpo_parser, evaluate_parser):
         sub.add_argument("--dry-run", action="store_true", help="check and print the plan; start nothing")
     args = parser.parse_args()
-    return {"sft": sft, "evaluate": evaluate}[args.command](args)
+    return {"sft": sft, "grpo": grpo, "evaluate": evaluate}[args.command](args)
 
 
 if __name__ == "__main__":
