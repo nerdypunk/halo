@@ -2,7 +2,8 @@
 `sft` makes the scripted player's dataset, trains a LoRA on one H100 with Halo's SFT script and merges it. `grpo` runs
 environmental GRPO in one container on two H100s, vLLM on one and the trainer on the other, and merges the result.
 `evaluate` serves a merged model or one saved step, plays the held-out games and brings the results back. `skills`
-scores the base model or a trained one on general benchmarks, to check training cost it nothing elsewhere. The
+scores the base model or a trained one on general benchmarks, to check training cost it nothing elsewhere.
+`chat-mix` has the base model answer everyday requests, for `sft --chat-mix` to mix into the copy training. The
 committed checkout replaces the image's `/workspace`, as on Hugging Face Jobs. From the repo root:
 `uv run --no-project --python 3.12 --with modal python -m scrapbench.modal_jobs <command> ...`."""
 
@@ -63,7 +64,8 @@ VLLM_START_ATTEMPTS, VLLM_START_PAUSE_SECONDS = 180, 10
 VOLUME_COMMIT_SECONDS = 900
 SKILLS_FILE = "skills.json"
 LM_EVAL = "lm-eval[api,ifeval]==0.4.13"
-LM_EVAL_ENV = "/opt/lm-eval"
+CLIENT_ENV = "/opt/clients"
+CHAT_MIXES = "chat-mix"  # the Volume folder of make_chat_mix's datasets
 LM_EVAL_CONCURRENCY = 32
 # Each lm-eval pass: its model type, the server route it calls, its tasks and flags. The chat pass scores instruction
 # following (IFEval) and math (GSM8K, 8-shot as a conversation); the completions pass scores knowledge (MMLU, 5-shot)
@@ -106,10 +108,11 @@ vllm_base_image = (
     .env({"HF_HOME": "/tmp/hf"})
 )
 vllm_image = vllm_base_image.add_local_python_source("scrapbench")
-# lm-eval in its own environment, which sees the image's packages but installs into itself, leaving vLLM's untouched.
+# lm-eval and the chat-mix client in their own environment, which sees the image's packages but installs into
+# itself, leaving vLLM's untouched.
 skills_image = vllm_base_image.run_commands(
-    f"python3 -m venv --without-pip --system-site-packages {LM_EVAL_ENV}",
-    f"{LM_EVAL_ENV}/bin/python -m pip install --no-cache-dir '{LM_EVAL}'",
+    f"python3 -m venv --without-pip --system-site-packages {CLIENT_ENV}",
+    f"{CLIENT_ENV}/bin/python -m pip install --no-cache-dir '{LM_EVAL}' openai",
 ).add_local_python_source("scrapbench")
 # The trainer image plus the vLLM image's packages and patches in their own environment, so vLLM and the trainer share
 # one container and sync weights over localhost (Halo's two-image layout, combined as Halo's pull request 447 does).
@@ -205,12 +208,13 @@ def _final_checkpoint(run_dir: Path) -> Path:
 
 
 @app.function(image=train_image, gpu=GPU, volumes={VOL: volume}, cpu=8, memory=65536, timeout=4 * 3600)
-def train_sft(run: str, config: str, commit: str, overrides: list[str]) -> None:
+def train_sft(run: str, config: str, commit: str, overrides: list[str], chat_mix: str) -> None:
     run_dir = Path(VOL, "runs", run)
     try:
         _unpack_code(commit, CODE)
         _step("making the copy dataset")
-        _run(["python", "-m", "scrapbench.make_sft_dataset"])
+        mix = ["--chat-mix", f"{VOL}/{CHAT_MIXES}/{chat_mix}"] if chat_mix else []
+        _run(["python", "-m", "scrapbench.make_sft_dataset", *mix])
         _step("training")
         _run_logged(
             [
@@ -379,6 +383,23 @@ def evaluate_run(run: str, commit: str, label: str, note: str, games: int, check
         volume.commit()
 
 
+@app.function(image=skills_image, gpu=GPU, volumes={VOL: volume}, cpu=8, memory=32768, timeout=3 * 3600)
+def answer_chats(name: str, commit: str, count: int) -> None:
+    served = "scrapbench-base"
+    _unpack_code(commit, EVAL_CODE)
+    server = _start_server(served, "", "", "")
+    url = f"http://localhost:{SERVER_PORT}"
+    try:
+        _wait_for_vllm(server, url)
+        _step(f"answering {count} chat prompts")
+        command = [f"{CLIENT_ENV}/bin/python", "-m", "scrapbench.make_chat_mix", "--base-url", f"{url}/v1"]
+        command += ["--model", served, "--api-key-env", "VLLM_API_KEY", "--count", str(count)]
+        _run([*command, "--out", f"{VOL}/{CHAT_MIXES}/{name}"], cwd=EVAL_CODE, env={"VLLM_API_KEY": "none"})
+    finally:
+        _stop(server)
+        volume.commit()
+
+
 @app.function(image=skills_image, gpu=GPU, volumes={VOL: volume}, cpu=8, memory=32768, timeout=4 * 3600)
 def check_skills(run: str, checkpoint: str, from_run: str, limit: int) -> dict:
     """lm-eval's scores for one model, task by task, after `limit` questions per task (all when 0)."""
@@ -397,7 +418,7 @@ def check_skills(run: str, checkpoint: str, from_run: str, limit: int) -> dict:
             )
             if model_type == "local-chat-completions":
                 model_args += ",tokenized_requests=False"
-            command = [f"{LM_EVAL_ENV}/bin/lm_eval", "--model", model_type, "--model_args", model_args]
+            command = [f"{CLIENT_ENV}/bin/lm_eval", "--model", model_type, "--model_args", model_args]
             command += ["--tasks", tasks, *flags, "--output_path", str(out)]
             subprocess.run([*command, *(["--limit", str(limit)] if limit else [])], cwd="/tmp", check=True)
             for results in out.rglob("results_*.json"):
@@ -472,15 +493,43 @@ def grpo(args: argparse.Namespace) -> int:
 
 def sft(args: argparse.Namespace) -> int:
     commit = _check_new_run(args)
+    if args.chat_mix and not _files(f"{CHAT_MIXES}/{args.chat_mix}/"):
+        sys.exit(f"No chat mix {args.chat_mix} on the Volume {VOLUME_NAME}: make it with chat-mix first.")
     sys.stdout.write(
         f"SFT run {args.run}: commit {commit[:8]}, {args.config} {' '.join(args.overrides)}\n"
+        f"{f'Chat mix {args.chat_mix}. ' if args.chat_mix else ''}"
         f"One {GPU}, at most {args.hours} h. Results go to {VOLUME_NAME}:/runs/{args.run}/\n"
     )
     if args.dry_run:
         return 0
-    _upload_run(args.run, commit, {"method": "sft", "commit": commit, "config": args.config, "from_run": ""})
+    record = {
+        "method": "sft",
+        "commit": commit,
+        "config": args.config,
+        "from_run": "",
+        "chat_mix": args.chat_mix or "",
+    }
+    _upload_run(args.run, commit, record)
     with modal.enable_output(), app.run(detach=True):
-        train_sft.with_options(timeout=int(args.hours * 3600)).remote(args.run, args.config, commit, args.overrides)
+        train_sft.with_options(timeout=int(args.hours * 3600)).remote(
+            args.run, args.config, commit, args.overrides, args.chat_mix or ""
+        )
+    return 0
+
+
+def chat_mix(args: argparse.Namespace) -> int:
+    if _files(f"{CHAT_MIXES}/{args.name}/"):
+        sys.exit(f"{CHAT_MIXES}/{args.name} already exists on the Volume {VOLUME_NAME}: pick another --name.")
+    commit = committed_commit()
+    sys.stdout.write(
+        f"Chat mix {args.name}: {MODEL} answers {args.count} prompts, commit {commit[:8]}, one {GPU}. "
+        f"Saved to {VOLUME_NAME}:/{CHAT_MIXES}/{args.name}/\n"
+    )
+    if args.dry_run:
+        return 0
+    _upload_code(commit)
+    with modal.enable_output(), app.run():
+        answer_chats.remote(args.name, commit, args.count)
     return 0
 
 
@@ -608,6 +657,7 @@ def main() -> int:
     sft_parser.add_argument("--config", default=SFT_CONFIG)
     sft_parser.add_argument("overrides", nargs="*", help="training config overrides after --, such as --max_steps=3")
     sft_parser.add_argument("--hours", type=float, default=3.0, help="the longest the job may run")
+    sft_parser.add_argument("--chat-mix", help="a chat mix on the Volume to mix into the copy games")
     grpo_parser = commands.add_parser("grpo", help="train with environmental GRPO and merge the result")
     grpo_parser.add_argument("--run", required=True, help="the run's name: its folder on the Volume")
     grpo_parser.add_argument("--config", default=GRPO_CONFIG)
@@ -634,10 +684,15 @@ def main() -> int:
     merge_parser = commands.add_parser("merge", help="merge one saved step of a run that stopped before its merge")
     merge_parser.add_argument("--run", required=True, help="the trained run's name on the Volume")
     merge_parser.add_argument("--checkpoint", type=int, required=True, help="the saved step to merge")
-    for sub in (sft_parser, grpo_parser, evaluate_parser, skills_parser, merge_parser):
+    chat_mix_parser = commands.add_parser("chat-mix", help="have the base model answer everyday requests")
+    chat_mix_parser.add_argument("--name", required=True, help="the mix's folder on the Volume")
+    chat_mix_parser.add_argument("--count", type=int, default=4000, help="prompts to answer")
+    for sub in (sft_parser, grpo_parser, evaluate_parser, skills_parser, merge_parser, chat_mix_parser):
         sub.add_argument("--dry-run", action="store_true", help="check and print the plan; start nothing")
     args = parser.parse_args()
-    return {"sft": sft, "grpo": grpo, "evaluate": evaluate, "skills": skills, "merge": merge}[args.command](args)
+    return {"sft": sft, "grpo": grpo, "evaluate": evaluate, "skills": skills, "merge": merge, "chat-mix": chat_mix}[
+        args.command
+    ](args)
 
 
 if __name__ == "__main__":
