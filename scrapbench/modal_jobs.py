@@ -1,0 +1,335 @@
+"""Copy-train (SFT) and evaluate ScrapBench on Modal, keeping every run on the Volume `scrapbench-runs` under
+`runs/<run>/`. `sft` makes the scripted player's dataset, trains a LoRA on one H100 with Halo's SFT script and merges
+it. `evaluate` serves a merged model or one saved step, plays the held-out games and brings the results back. The
+committed checkout replaces the image's `/workspace`, as on Hugging Face Jobs. From the repo root:
+`uv run --no-project --python 3.12 --with modal python -m scrapbench.modal_jobs <command> ...`."""
+
+import argparse
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import modal
+import modal.exception
+from modal.volume import FileEntryType
+
+from scrapbench.progress import TEST_FILE, resolve_run_dir, save_training_history, write_progress_page
+from scrapbench.remote_runs import (
+    ADAPTER_FILES,
+    MODEL,
+    SERVE_FLAGS,
+    TRAIN_IMAGE,
+    VLLM_IMAGE,
+    code_archive,
+    committed_commit,
+    keep_evaluation,
+)
+
+GPU = "H100"  # Modal may place it on an H200 at the H100 price
+VOLUME_NAME = "scrapbench-runs"
+VOL = "/vol"
+CODE = "/workspace"  # the committed checkout replaces the image's Halo here, as on Hugging Face Jobs
+EVAL_CODE = "/tmp/code"
+START_COPY = "/tmp/start-model"
+SERVER_PORT = 8000  # SERVE_FLAGS' --port
+MAX_LORA_RANK = 64
+RUN_RECORD = "run.json"
+SFT_CONFIG = "examples/sft/qwen3/qwen3-4b-scrapbench-scripted-lora.yaml"
+
+volume = modal.Volume.from_name(VOLUME_NAME, create_if_missing=True, version=2)
+train_image = (
+    modal.Image.from_registry(TRAIN_IMAGE)
+    .entrypoint([])
+    .env({"HF_HOME": "/tmp/hf", "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"})
+    .add_local_python_source("scrapbench")
+)
+# The Modal client goes into the vLLM image, whose PYTHONPATH sitecustomize would otherwise hide Modal's own.
+vllm_image = (
+    modal.Image.from_registry(VLLM_IMAGE)
+    .entrypoint([])
+    .run_commands(f"python3 -m pip install --no-cache-dir 'modal=={modal.__version__}'")
+    .env({"HF_HOME": "/tmp/hf"})
+    .add_local_python_source("scrapbench")
+)
+app = modal.App("scrapbench")
+
+
+def _step(message: str) -> None:
+    sys.stdout.write(f"[{time.strftime('%H:%M:%S')}] {message}\n")
+    sys.stdout.flush()
+
+
+def _run(command: list[str], *, cwd: str = CODE, env: dict[str, str] | None = None) -> None:
+    subprocess.run(command, cwd=cwd, env={**os.environ, "PYTHONPATH": cwd, **(env or {})}, check=True)
+
+
+def _run_logged(command: list[str], log: Path, env: dict[str, str] | None = None) -> None:
+    """`_run`, with the output also written to `log`."""
+    with log.open("w", encoding="utf-8") as file:
+        process = subprocess.Popen(
+            command,
+            cwd=CODE,
+            env={**os.environ, "PYTHONPATH": CODE, **(env or {})},
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        for line in process.stdout:
+            sys.stdout.write(line)
+            file.write(line)
+        if process.wait():
+            raise subprocess.CalledProcessError(process.returncode, command)
+
+
+def _unpack_code(commit: str, target: str) -> None:
+    _step(f"unpacking commit {commit[:8]} into {target}")
+    shutil.rmtree(target, ignore_errors=True)
+    Path(target).mkdir(parents=True)
+    subprocess.run(["tar", "-xf", f"{VOL}/code/{commit}.tar", "-C", target], check=True)
+
+
+def _start_model(from_run: str) -> str:
+    """The model a run starts from: `from_run`'s merged model, copied off the Volume since it is read many times, or
+    the base model."""
+    if not from_run:
+        return MODEL
+    _step(f"copying the starting model from runs/{from_run}")
+    shutil.copytree(f"{VOL}/runs/{from_run}/merged", START_COPY)
+    return START_COPY
+
+
+def _merge_final_checkpoint(run_dir: Path) -> None:
+    final = max((run_dir / "lora").glob("checkpoint-*"), key=lambda path: int(path.name.removeprefix("checkpoint-")))
+    _step(f"merging {final}")
+    _run(
+        [
+            "python",
+            "scripts/after_training/merge_peft_adapters.py",
+            "--adapter_dir",
+            str(final),
+            "--output_dir",
+            str(run_dir / "merged"),
+        ]
+    )
+
+
+@app.function(image=train_image, gpu=GPU, volumes={VOL: volume}, cpu=8, memory=65536, timeout=4 * 3600)
+def train_sft(run: str, config: str, commit: str, overrides: list[str]) -> None:
+    run_dir = Path(VOL, "runs", run)
+    try:
+        _unpack_code(commit, CODE)
+        _step("making the copy dataset")
+        _run(["python", "-m", "scrapbench.make_sft_dataset"])
+        _step("training")
+        _run_logged(
+            [
+                "python",
+                "scripts/training/sft.py",
+                config,
+                f"--output_dir={run_dir / 'lora'}",
+                "--report_to=none",
+                *overrides,
+            ],
+            run_dir / "train.log",
+        )
+        _merge_final_checkpoint(run_dir)
+    finally:
+        volume.commit()
+
+
+@app.function(image=vllm_image, gpu=GPU, volumes={VOL: volume}, cpu=8, memory=32768, timeout=4 * 3600)
+def evaluate_run(run: str, commit: str, label: str, note: str, games: int, checkpoint: str, from_run: str) -> None:
+    out = Path(VOL, "runs", run, "eval")
+    served = f"scrapbench-{run}"
+    _unpack_code(commit, EVAL_CODE)
+    if checkpoint:
+        shutil.copytree(f"{VOL}/runs/{run}/lora/{checkpoint}", "/tmp/adapter")
+        lora = ["--enable-lora", "--max-lora-rank", str(MAX_LORA_RANK), "--lora-modules", f"{served}=/tmp/adapter"]
+        command = ["vllm", "serve", _start_model(from_run), *lora, *SERVE_FLAGS]
+    else:
+        shutil.copytree(f"{VOL}/runs/{run}/merged", "/tmp/merged")
+        command = ["vllm", "serve", "/tmp/merged", "--served-model-name", served, *SERVE_FLAGS]
+    server = subprocess.Popen(command, env={**os.environ, "VLLM_SERVER_DEV_MODE": "0"})
+    try:
+        url = f"http://localhost:{SERVER_PORT}"
+        _run(["python3", "-m", "scrapbench.wait_for_server", url], cwd=EVAL_CODE)
+        _step("playing the test games")
+        _run(
+            [
+                "python3",
+                "-m",
+                "scrapbench.evaluate",
+                "--base-url",
+                f"{url}/v1",
+                "--model",
+                served,
+                "--base-model",
+                MODEL,
+                "--api-key-env",
+                "VLLM_API_KEY",
+                "--label",
+                label,
+                "--note",
+                note,
+                "--code-commit",
+                commit,
+                "--games",
+                str(games),
+                "--concurrency",
+                "16",
+                "--request-timeout",
+                "120",
+                "--results-dir",
+                str(out / "results"),
+                "--games-dir",
+                str(out / "games"),
+            ],
+            cwd=EVAL_CODE,
+            env={"VLLM_API_KEY": "none"},
+        )
+    finally:
+        server.terminate()
+        volume.commit()
+
+
+def _files(prefix: str) -> list[str]:
+    """Every file under `prefix` on the Volume; none when the prefix is missing."""
+    try:
+        entries = volume.iterdir(prefix, recursive=True)
+        return [entry.path.lstrip("/") for entry in entries if entry.type == FileEntryType.FILE]
+    except (modal.exception.NotFoundError, FileNotFoundError):
+        return []
+
+
+def _download(path: str, local: Path) -> None:
+    local.parent.mkdir(parents=True, exist_ok=True)
+    with local.open("wb") as file:
+        for chunk in volume.read_file(path):
+            file.write(chunk)
+
+
+def _read_record(run: str) -> dict:
+    return json.loads(b"".join(volume.read_file(f"runs/{run}/{RUN_RECORD}")))
+
+
+def _upload_code(commit: str) -> None:
+    """The committed code as `code/<commit>.tar`, unless an earlier job uploaded it."""
+    if not _files(f"code/{commit}.tar"):
+        with volume.batch_upload() as batch:
+            batch.put_file(io.BytesIO(code_archive(commit)), f"/code/{commit}.tar")
+
+
+def _upload_run(run: str, commit: str, record: dict) -> None:
+    """The committed code and the run's record, which claims its folder."""
+    _upload_code(commit)
+    with volume.batch_upload() as batch:
+        batch.put_file(io.BytesIO(json.dumps(record, indent=1).encode()), f"/runs/{run}/{RUN_RECORD}")
+
+
+def _check_new_run(args: argparse.Namespace) -> str:
+    if not Path(args.config).is_file():
+        sys.exit(f"No config at {args.config}.")
+    if _files(f"runs/{args.run}/"):
+        sys.exit(f"runs/{args.run} already exists on the Volume {VOLUME_NAME}: pick another --run.")
+    return committed_commit()
+
+
+def sft(args: argparse.Namespace) -> int:
+    commit = _check_new_run(args)
+    sys.stdout.write(
+        f"SFT run {args.run}: commit {commit[:8]}, {args.config} {' '.join(args.overrides)}\n"
+        f"One {GPU}, at most {args.hours} h. Results go to {VOLUME_NAME}:/runs/{args.run}/\n"
+    )
+    if args.dry_run:
+        return 0
+    _upload_run(args.run, commit, {"method": "sft", "commit": commit, "config": args.config, "from_run": ""})
+    with modal.enable_output(), app.run(detach=True):
+        train_sft.with_options(timeout=int(args.hours * 3600)).remote(args.run, args.config, commit, args.overrides)
+    return 0
+
+
+def _bring_back(args: argparse.Namespace, record: dict) -> None:
+    """The run's results into the repo and its adapter beside the other trained models, never over a saved one."""
+    models_dir = Path.home() / "scrapbench-models" / args.label
+    if models_dir.exists():
+        sys.exit(f"{models_dir} already exists.")
+    with tempfile.TemporaryDirectory() as tmp:
+        prefix = f"runs/{args.run}/eval/"
+        for path in _files(prefix):
+            _download(path, Path(tmp) / path.removeprefix(prefix))
+        results = keep_evaluation(Path(tmp), args.label, args.results_dir)
+    checkpoints = sorted(
+        {path.split("/")[3] for path in _files(f"runs/{args.run}/lora/") if "checkpoint-" in path},
+        key=lambda name: int(name.removeprefix("checkpoint-")),
+    )
+    final = f"runs/{args.run}/lora/{f'checkpoint-{args.checkpoint}' if args.checkpoint else checkpoints[-1]}"
+    for name in ADAPTER_FILES:
+        _download(f"{final}/{name}", models_dir / name)
+    _download(f"runs/{args.run}/train.log", models_dir / "train.log")
+    if record["method"] == "grpo":
+        save_training_history(models_dir / "trainer_state.json", args.label, args.note, MODEL, args.results_dir)
+    sys.stdout.write(
+        f"Results in {results}, adapter in {models_dir}, page in {write_progress_page(args.results_dir)}\n"
+    )
+
+
+def evaluate(args: argparse.Namespace) -> int:
+    if not _files(f"runs/{args.run}/{RUN_RECORD}"):
+        sys.exit(f"No run {args.run} on the Volume {VOLUME_NAME}.")
+    record = _read_record(args.run)
+    checkpoint = f"checkpoint-{args.checkpoint}" if args.checkpoint else ""
+    if checkpoint and not _files(f"runs/{args.run}/lora/{checkpoint}/adapter_model.safetensors"):
+        sys.exit(f"runs/{args.run} has no {checkpoint}.")
+    if not checkpoint and not _files(f"runs/{args.run}/merged/"):
+        sys.exit(f"runs/{args.run} has no merged model: did its training finish? Test a step with --checkpoint.")
+    if (resolve_run_dir(args.results_dir, args.label) / TEST_FILE).exists():
+        sys.exit(f"A run labelled {args.label!r} is already saved in {args.results_dir}: pick another --label.")
+    if _files(f"runs/{args.run}/eval/"):
+        sys.stdout.write(f"runs/{args.run} was already evaluated; bringing the results back.\n")
+        _bring_back(args, record)
+        return 0
+    commit = committed_commit()
+    sys.stdout.write(f"Evaluating runs/{args.run} on {args.games} test games: one {GPU}, at most {args.hours} h.\n")
+    if args.dry_run:
+        return 0
+    _upload_code(commit)
+    with modal.enable_output(), app.run(detach=True):
+        evaluate_run.with_options(timeout=int(args.hours * 3600)).remote(
+            args.run, commit, args.label, args.note, args.games, checkpoint, record["from_run"]
+        )
+    _bring_back(args, record)
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    sft_parser = commands.add_parser("sft", help="train a copy run with SFT and merge it")
+    sft_parser.add_argument("--run", required=True, help="the run's name: its folder on the Volume")
+    sft_parser.add_argument("--config", default=SFT_CONFIG)
+    sft_parser.add_argument("overrides", nargs="*", help="training config overrides after --, such as --max_steps=3")
+    sft_parser.add_argument("--hours", type=float, default=3.0, help="the longest the job may run")
+    evaluate_parser = commands.add_parser("evaluate", help="test a trained run and bring its results back")
+    evaluate_parser.add_argument("--run", required=True, help="the trained run's name on the Volume")
+    evaluate_parser.add_argument("--label", required=True, help="the run's name on the progress page")
+    evaluate_parser.add_argument("--note", required=True, help="one line on what the run was")
+    evaluate_parser.add_argument("--games", type=int, default=100, help="test games to play")
+    evaluate_parser.add_argument(
+        "--checkpoint", type=int, help="test this saved step as an adapter on its run's start"
+    )
+    evaluate_parser.add_argument("--results-dir", type=Path, default=Path("results/scrapbench"))
+    evaluate_parser.add_argument("--hours", type=float, default=2.0, help="the longest the job may run")
+    for sub in (sft_parser, evaluate_parser):
+        sub.add_argument("--dry-run", action="store_true", help="check and print the plan; start nothing")
+    args = parser.parse_args()
+    return {"sft": sft, "evaluate": evaluate}[args.command](args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

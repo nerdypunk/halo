@@ -8,7 +8,6 @@ and brings the results, the adapter and the training history back to this machin
 Run from the repo root: `uv run --env-file .env --with huggingface_hub python -m scrapbench.hf_jobs <command> ...`."""
 
 import argparse
-import subprocess
 import sys
 import tempfile
 import time
@@ -18,42 +17,23 @@ from pathlib import Path
 from huggingface_hub import HfApi, Volume, get_token
 
 from scrapbench.progress import TEST_FILE, resolve_run_dir, save_training_history, write_progress_page
+from scrapbench.remote_runs import (
+    ADAPTER_FILES,
+    MODEL,
+    NCCL_ENV,
+    ROLLOUT_FLAGS,
+    SERVE_FLAGS,
+    TRAIN_IMAGE,
+    VLLM_IMAGE,
+    code_archive,
+    committed_commit,
+    keep_evaluation,
+)
 
-VLLM_IMAGE = "public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0"
-TRAIN_IMAGE = "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
-MODEL = "Qwen/Qwen3-4B-Instruct-2507"
 START_COPY = "/tmp/start-model"  # where both training jobs copy a `--from-run` model, so they load the same path
 FLAVOR = "h200"
 BUCKET_NAME = "scrapbench-runs"
 MAX_NETWORK_GROUP_CHARS = 46  # the Jobs API refuses a longer network group name
-ADAPTER_FILES = ("adapter_model.safetensors", "adapter_config.json", "trainer_state.json")
-# Serving flags shared by the rollout server and the evaluation server: the window and tool parser train_on_gpus.sh sets.
-SERVE_FLAGS = [
-    "--port",
-    "8000",
-    "--gpu-memory-utilization",
-    "0.85",
-    "--max-model-len",
-    "32768",
-    "--enable-prefix-caching",
-    "--enable-auto-tool-choice",
-    "--tool-call-parser",
-    "hermes",
-]
-# The weight-sync flags docker-compose.vllm.yml adds for training.
-ROLLOUT_FLAGS = [
-    "--dtype",
-    "auto",
-    "--weight-transfer-config",
-    '{"backend": "nccl"}',
-    "--moe-backend",
-    "triton",
-    "--return-tokens-as-token-ids",
-    "--logprobs-mode",
-    "processed_logprobs",
-]
-# The no-fabric NCCL recipe docker-compose.vllm.yml sets on both sides.
-NCCL_ENV = {"NCCL_IB_DISABLE": "1", "NCCL_NET": "Socket", "NCCL_DEBUG": "WARN"}
 # Both training jobs copy a `--from-run` model out of the mount first: vLLM and the trainer read it many times.
 COPY_START_MODEL = r"""
 if [ -n "${FROM_RUN:-}" ]; then
@@ -133,19 +113,11 @@ step "uploaded"
 """
 
 
-def _committed_commit() -> str:
-    """HEAD's commit; refuses a checkout with uncommitted changes, since a job runs what is committed."""
-    if subprocess.run(["git", "status", "--porcelain"], capture_output=True, text=True, check=True).stdout.strip():
-        sys.exit("Commit or stash your changes first: the job runs the committed code.")
-    return subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
-
-
 def _upload_code(api: HfApi, bucket: str, commit: str) -> str:
     """Upload the committed files as one tar, `code/<commit>.tar`, and return that path: a mounted bucket reads one
     large file fast and thousands of small ones slowly."""
     path = f"code/{commit}.tar"
-    archive = subprocess.run(["git", "archive", "--format=tar", commit], capture_output=True, check=True).stdout
-    api.batch_bucket_files(bucket, add=[(archive, path)])
+    api.batch_bucket_files(bucket, add=[(code_archive(commit), path)])
     return path
 
 
@@ -163,7 +135,7 @@ def train(api: HfApi, bucket: str, token: str, args: argparse.Namespace) -> int:
     if args.from_run and not _files(api, bucket, f"runs/{args.from_run}/merged/"):
         sys.exit(f"runs/{args.from_run} in {bucket} has no merged model to start from.")
     start = START_COPY if args.from_run else MODEL
-    commit = _committed_commit()
+    commit = committed_commit()
     group = f"sb-{datetime.now():%m%d%H%M%S}-{args.run}"[:MAX_NETWORK_GROUP_CHARS]
     sys.stdout.write(
         f"Run {args.run}: commit {commit[:8]}, {args.config} {' '.join(args.overrides)}\n"
@@ -232,16 +204,7 @@ def _bring_back(api: HfApi, bucket: str, args: argparse.Namespace) -> None:
         sys.exit(f"{models_dir} already exists.")
     with tempfile.TemporaryDirectory() as tmp:
         _download(api, bucket, f"runs/{args.run}/eval/", Path(tmp))
-        results = next(Path(tmp, "results").glob(f"*/{TEST_FILE}"))
-        target = resolve_run_dir(args.results_dir, args.label) / TEST_FILE
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with target.open("x", encoding="utf-8") as file:
-            file.write(results.read_text(encoding="utf-8"))
-        games_dir = Path.home() / "scrapbench-games"
-        for log in Path(tmp, "games").rglob("*.json"):
-            destination = games_dir / log.relative_to(Path(tmp, "games"))
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            destination.write_bytes(log.read_bytes())
+        results_dir = keep_evaluation(Path(tmp), args.label, args.results_dir)
     checkpoints = sorted(
         {path.split("/")[3] for path in _files(api, bucket, f"runs/{args.run}/lora/") if "checkpoint-" in path},
         key=lambda name: int(name.removeprefix("checkpoint-")),
@@ -255,7 +218,7 @@ def _bring_back(api: HfApi, bucket: str, args: argparse.Namespace) -> None:
     )
     save_training_history(models_dir / "trainer_state.json", args.label, args.note, MODEL, args.results_dir)
     sys.stdout.write(
-        f"Results in {target.parent}, adapter in {models_dir}, page in {write_progress_page(args.results_dir)}\n"
+        f"Results in {results_dir}, adapter in {models_dir}, page in {write_progress_page(args.results_dir)}\n"
     )
 
 
@@ -273,7 +236,7 @@ def evaluate(api: HfApi, bucket: str, token: str, args: argparse.Namespace) -> i
         sys.stdout.write(f"runs/{args.run} was already evaluated; bringing the results back.\n")
         _bring_back(api, bucket, args)
         return 0
-    commit = _committed_commit()
+    commit = committed_commit()
     sys.stdout.write(
         f"Evaluating runs/{args.run} on {args.games} test games: one {FLAVOR} job, at most {args.timeout}.\n"
     )
