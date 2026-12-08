@@ -45,13 +45,15 @@ def test_every_price_it_offers_was_quoted_earlier_in_the_chat(games):
                 assert f"For your {arguments['item']} I'd pay up to" in seen
 
 
-def test_a_game_ends_on_its_first_wait_after_the_build(games):
+def test_a_game_waits_out_every_turn_after_the_build_until_the_battle(games):
     for game in games:
         names = [name for name, _ in _calls(game)]
-        assert names[-1] == "wait" and names.count("wait") == 1
-        assert game["messages"][-1]["role"] == "assistant"
+        first_wait = names.index("wait")
+        assert set(names[first_wait:]) == {"wait"}
         if game["built"]:
-            assert names[-2] == "build"
+            assert names[first_wait - 1] == "build"
+        assert game["messages"][-1]["role"] == "assistant"
+        assert "Turn 15 of 15." in game["messages"][-2]["content"]
 
 
 if __name__ == "__main__":

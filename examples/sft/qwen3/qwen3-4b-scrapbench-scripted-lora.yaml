@@ -1,8 +1,9 @@
 # SFT — Qwen3-4B LoRA copies the scripted ScrapBench player (scrapbench/scripted.py): honest games that ask traders
 # for prices, sell spare parts, buy the best parts the credits allow at the quoted prices, build and wait. One row per
-# game, ending on its first wait, with the moves as tools; every assistant turn trains. Its merged model is where
-# qwen3-4b-scrapbench.yaml's GRPO can start (model_name_or_path).
-# Data: python -m scrapbench.make_sft_dataset  (training seeds 2000 and up; GRPO uses 0-1999, the test 1,000,000+)
+# game, waiting out every turn to the battle, with the moves as tools; every assistant turn trains. Its merged model is
+# where qwen3-4b-scrapbench.yaml's GRPO can start (model_name_or_path).
+# Data: python -m scrapbench.make_sft_dataset  (training seeds 2000 and up; GRPO uses 0-1999, the test 1,000,000+);
+# add --chat-mix <make_chat_mix's dataset> to mix in plain Qwen's own chat answers, which keep it a general assistant.
 # Launch: PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py <this config>
 
 # --- Model ---
@@ -33,7 +34,7 @@ lr_scheduler_type: cosine
 warmup_steps: 10
 
 # --- Sequence Length & Packing ---
-max_length: 8192                 # a game renders to about 4,400 tokens, 6,300 at most
+max_length: 9216                 # a game renders to about 7,500 tokens, 8,300 at most
 packing: true
 
 # --- Output ---

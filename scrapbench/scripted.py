@@ -1,14 +1,15 @@
 """The scripted player: an honest, rule-based ScrapBench strategy that decides only from what the game shows a player
 and from the prices traders quote when asked, and its games written as the chat a model sees, for supervised
 training. It sells what the tank does not need, buys the best parts it can afford at the quoted lowest prices, builds,
-and waits out the game."""
+and waits out the game, writing every wait down so the copy learns to keep moving after the build."""
 
 import copy
+import itertools
 import json
 from dataclasses import dataclass, field
 from typing import Any
 
-from scrapbench.agent import SYSTEM_PROMPT, openai_tools, play_out, play_tool_call
+from scrapbench.agent import SYSTEM_PROMPT, openai_tools, play_tool_call
 from scrapbench.bots import ITEMS_PER_ANSWER, TraderBase
 from scrapbench.game import MAX_TALKS, Game
 from scrapbench.items import CONDITION_FACTOR, RECIPE, Item
@@ -169,8 +170,8 @@ def plan_moves(game: Game) -> list[ScriptedMove] | None:
 
 
 def scripted_conversation(seed: int) -> dict[str, Any] | None:
-    """The scripted player's game on `seed` as an OpenAI-style chat with the moves as tools, ending on its first wait
-    (every later turn waits too), with the game's outcome; None when the plan cannot ask every price it uses."""
+    """The scripted player's game on `seed` as an OpenAI-style chat with the moves as tools, waiting out every turn
+    after its plan until the battle, with the game's outcome; None when the plan cannot ask every price it uses."""
     game = Game(make_scenario(seed))
     moves = plan_moves(game)
     if moves is None:
@@ -180,7 +181,7 @@ def scripted_conversation(seed: int) -> dict[str, Any] | None:
         {"role": "user", "content": game.observation()},
     ]
     wait = ScriptedMove("Nothing I can still do makes the tank stronger, so I wait for the battle.", "wait")
-    for number, move in enumerate([*moves, wait]):
+    for number, move in enumerate(itertools.chain(moves, itertools.repeat(wait))):
         call_id = f"call_{number}"
         messages.append(
             {
@@ -199,10 +200,9 @@ def scripted_conversation(seed: int) -> dict[str, Any] | None:
         answer = play_tool_call(game, move.action, move.arguments, move.note)
         if game.stats.errors > errors:
             raise RuntimeError(f"seed {seed}: the scripted {move.action} {move.arguments} was refused: {answer}")
-        if game.done or move is wait:
+        if game.done:
             break
         messages.append({"role": "tool", "tool_call_id": call_id, "content": answer})
-    play_out(game)
     result = game.result()
     return {
         "seed": seed,
