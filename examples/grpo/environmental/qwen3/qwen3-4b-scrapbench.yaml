@@ -50,7 +50,7 @@ use_chunked_grpo_logprobs: true  # trims each row to its length and never builds
 max_train_row_tokens: 32768      # the served window; sizes the memory check
 packed_microbatch_tokens: 32768  # several short games per forward
 
-# --- Dataset (python -m scrapbench.make_dataset writes it: train seeds 0+, test seeds 1,000,000+) ---
+# --- Dataset (python -m scrapbench.make_dataset writes it: train seeds 0+, validation seeds 500,000+ for the checks) ---
 dataset:
 - ./data/scrapbench-seeds
 context_fields: [seed]          # the environment rebuilds each game from its seed

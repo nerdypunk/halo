@@ -12,10 +12,11 @@ from scrapbench.make_sft_dataset import GRPO_TRAIN_SEEDS, build_sft_dataset  # n
 from scrapbench.scenarios import split_seeds  # noqa: E402
 
 
-def test_the_dataset_has_one_row_per_seed_in_each_split():
+def test_the_dataset_checks_training_on_validation_games_and_never_on_test_games():
     dataset = build_dataset(3, 2)
+    assert set(dataset) == {"train", "validation"}
     assert dataset["train"]["seed"] == [0, 1, 2]
-    assert dataset["test"]["seed"] == [1_000_000, 1_000_001]
+    assert dataset["validation"]["seed"] == [500_000, 500_001]
     assert dataset["train"][0]["prompt"].startswith("Turn 1 of 15.")
 
 

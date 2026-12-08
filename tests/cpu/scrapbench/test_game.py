@@ -205,8 +205,10 @@ def test_an_empty_purse_says_to_sell_first():
     assert game.buy("mara", "e6", 5) == "Error: you have no credits left; sell something first."
 
 
-def test_train_and_test_seeds_never_overlap():
-    assert not set(split_seeds("train", SEEDS_PER_SPLIT)) & set(split_seeds("test", 1000))
+def test_train_validation_and_test_seeds_never_overlap():
+    train, validation = set(split_seeds("train", SEEDS_PER_SPLIT)), set(split_seeds("validation", SEEDS_PER_SPLIT))
+    test = set(split_seeds("test", SEEDS_PER_SPLIT))
+    assert not train & validation and not train & test and not validation & test
 
 
 @pytest.mark.parametrize(("split", "count"), [("eval", 5), ("train", 0), ("test", SEEDS_PER_SPLIT + 1)])

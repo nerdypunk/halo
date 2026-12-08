@@ -17,9 +17,10 @@ STOCK_WEIGHTS = (0.4, 0.4, 0.2)
 ENEMY_WEIGHTS = (0.35, 0.5, 0.15)
 # The agent's starting purse, inclusive: enough to build some tank without selling in most scenarios.
 STARTING_CREDITS = (40, 55)
-# Train and eval scenarios come from disjoint seed ranges, so no eval game is one the model trained on.
-SEED_SPLITS: dict[str, int] = {"train": 0, "test": 1_000_000}
-SEEDS_PER_SPLIT = 1_000_000
+# Train, validation and test scenarios come from disjoint seed ranges: no test game is one the model trained on or
+# was picked by, since the checks during training play validation games.
+SEED_SPLITS: dict[str, int] = {"train": 0, "validation": 500_000, "test": 1_000_000}
+SEEDS_PER_SPLIT = 500_000
 
 
 @dataclass(frozen=True)
