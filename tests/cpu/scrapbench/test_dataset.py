@@ -1,8 +1,7 @@
-"""The training datasets: one row per scenario seed for GRPO, and one row per scripted move for copy training, on
-training seeds GRPO and the test never use, none ending on a rejected move."""
+"""The training datasets: one row per scenario seed for GRPO, and the scripted player's games for copy training, on
+training seeds GRPO and the test never use."""
 
 import json
-import re
 
 import pytest
 
@@ -11,8 +10,6 @@ datasets = pytest.importorskip("datasets")
 from scrapbench.make_dataset import build_dataset  # noqa: E402
 from scrapbench.make_sft_dataset import GRPO_TRAIN_SEEDS, build_sft_dataset  # noqa: E402
 from scrapbench.scenarios import split_seeds  # noqa: E402
-
-MISTAKE_NOTE = re.compile(r"Buying .* for \d+\.$")
 
 
 def test_the_dataset_has_one_row_per_seed_in_each_split():
@@ -30,19 +27,6 @@ def test_the_copy_dataset_uses_training_seeds_that_grpo_and_the_test_never_use()
     row = dataset["train"][0]
     assert json.loads(row["messages"])[0]["role"] == "system"
     assert {tool["function"]["name"] for tool in json.loads(row["tools"])} >= {"buy", "sell", "say", "build"}
-
-
-def test_every_copy_row_ends_on_a_move_the_game_accepts():
-    rows = build_sft_dataset(train_size=40, test_size=0)["train"]
-    kinds = {row["kind"] for row in rows}
-    assert kinds == {"game", "recovery"}
-    for row in rows:
-        messages = json.loads(row["messages"])
-        assert messages[-1]["role"] == "assistant"
-        assert not MISTAKE_NOTE.match(messages[-1]["content"])
-        if row["kind"] == "recovery":
-            errors = [message for message in messages if message["role"] == "tool" and "Error:" in message["content"]]
-            assert 1 <= len(errors) <= 2
 
 
 if __name__ == "__main__":
