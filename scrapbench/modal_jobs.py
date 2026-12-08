@@ -184,19 +184,24 @@ def _start_model(from_run: str) -> str:
     return START_COPY
 
 
-def _merge_final_checkpoint(run_dir: Path) -> None:
-    final = max((run_dir / "lora").glob("checkpoint-*"), key=lambda path: int(path.name.removeprefix("checkpoint-")))
-    _step(f"merging {final}")
+def _merge_checkpoint(run_dir: Path, checkpoint: Path) -> None:
+    """`checkpoint` merged into the model it was trained on, as `run_dir`'s merged model. A GRPO adapter names its
+    base `START_COPY`, so a merge from a run's start needs `_start_model` first."""
+    _step(f"merging {checkpoint}")
     _run(
         [
             "python",
             "scripts/after_training/merge_peft_adapters.py",
             "--adapter_dir",
-            str(final),
+            str(checkpoint),
             "--output_dir",
             str(run_dir / "merged"),
         ]
     )
+
+
+def _final_checkpoint(run_dir: Path) -> Path:
+    return max((run_dir / "lora").glob("checkpoint-*"), key=lambda path: int(path.name.removeprefix("checkpoint-")))
 
 
 @app.function(image=train_image, gpu=GPU, volumes={VOL: volume}, cpu=8, memory=65536, timeout=4 * 3600)
@@ -218,7 +223,18 @@ def train_sft(run: str, config: str, commit: str, overrides: list[str]) -> None:
             ],
             run_dir / "train.log",
         )
-        _merge_final_checkpoint(run_dir)
+        _merge_checkpoint(run_dir, _final_checkpoint(run_dir))
+    finally:
+        volume.commit()
+
+
+@app.function(image=train_image, gpu=GPU, volumes={VOL: volume}, cpu=8, memory=65536, timeout=3600)
+def merge_step(run: str, commit: str, checkpoint: str, from_run: str) -> None:
+    run_dir = Path(VOL, "runs", run)
+    try:
+        _unpack_code(commit, CODE)
+        _start_model(from_run)
+        _merge_checkpoint(run_dir, run_dir / "lora" / checkpoint)
     finally:
         volume.commit()
 
@@ -292,7 +308,7 @@ def train_grpo(run: str, config: str, commit: str, overrides: list[str], from_ru
             env={"CUDA_VISIBLE_DEVICES": TRAINER_GPU},
         )
         _stop(server)
-        _merge_final_checkpoint(run_dir)
+        _merge_checkpoint(run_dir, _final_checkpoint(run_dir))
     finally:
         if server is not None:
             _stop(server)
@@ -468,6 +484,29 @@ def sft(args: argparse.Namespace) -> int:
     return 0
 
 
+def merge(args: argparse.Namespace) -> int:
+    """Merge one saved step of a run that stopped before its own merge, recording the step in the run's record."""
+    if not _files(f"runs/{args.run}/{RUN_RECORD}"):
+        sys.exit(f"No run {args.run} on the Volume {VOLUME_NAME}.")
+    if _files(f"runs/{args.run}/merged/"):
+        sys.exit(f"runs/{args.run} already has a merged model.")
+    checkpoint = f"checkpoint-{args.checkpoint}"
+    if not _files(f"runs/{args.run}/lora/{checkpoint}/adapter_model.safetensors"):
+        sys.exit(f"runs/{args.run} has no {checkpoint}.")
+    record = _read_record(args.run)
+    commit = committed_commit()
+    sys.stdout.write(f"Merging runs/{args.run}/lora/{checkpoint} into runs/{args.run}/merged: one {GPU}.\n")
+    if args.dry_run:
+        return 0
+    _upload_code(commit)
+    with modal.enable_output(), app.run():
+        merge_step.remote(args.run, commit, checkpoint, record["from_run"])
+    with volume.batch_upload(force=True) as batch:
+        merged = {**record, "merged_checkpoint": checkpoint}
+        batch.put_file(io.BytesIO(json.dumps(merged, indent=1).encode()), f"/runs/{args.run}/{RUN_RECORD}")
+    return 0
+
+
 def _bring_back(args: argparse.Namespace, record: dict) -> None:
     """The run's results into the repo and its adapter beside the other trained models, never over a saved one."""
     models_dir = Path.home() / "scrapbench-models" / args.label
@@ -482,7 +521,8 @@ def _bring_back(args: argparse.Namespace, record: dict) -> None:
         {path.split("/")[3] for path in _files(f"runs/{args.run}/lora/") if "checkpoint-" in path},
         key=lambda name: int(name.removeprefix("checkpoint-")),
     )
-    final = f"runs/{args.run}/lora/{f'checkpoint-{args.checkpoint}' if args.checkpoint else checkpoints[-1]}"
+    merged_from = record.get("merged_checkpoint") or checkpoints[-1]
+    final = f"runs/{args.run}/lora/{f'checkpoint-{args.checkpoint}' if args.checkpoint else merged_from}"
     for name in ADAPTER_FILES:
         _download(f"{final}/{name}", models_dir / name)
     _download(f"runs/{args.run}/train.log", models_dir / "train.log")
@@ -522,17 +562,19 @@ def evaluate(args: argparse.Namespace) -> int:
 
 
 def skills(args: argparse.Namespace) -> int:
-    from_run, checkpoint = "", ""
+    from_run, checkpoint, merged_from = "", "", ""
     if args.run:
         if not _files(f"runs/{args.run}/{RUN_RECORD}"):
             sys.exit(f"No run {args.run} on the Volume {VOLUME_NAME}.")
-        from_run = _read_record(args.run)["from_run"]
+        record = _read_record(args.run)
+        from_run, merged_from = record["from_run"], record.get("merged_checkpoint", "")
         checkpoint = f"checkpoint-{args.checkpoint}" if args.checkpoint else ""
         if checkpoint and not _files(f"runs/{args.run}/lora/{checkpoint}/adapter_model.safetensors"):
             sys.exit(f"runs/{args.run} has no {checkpoint}.")
         if not checkpoint and not _files(f"runs/{args.run}/merged/"):
             sys.exit(f"runs/{args.run} has no merged model: test a step with --checkpoint.")
-    model = f"runs/{args.run}/lora/{checkpoint}" if checkpoint else f"runs/{args.run}/merged" if args.run else MODEL
+    merged = f"runs/{args.run}/merged{f' ({merged_from})' if merged_from else ''}"
+    model = f"runs/{args.run}/lora/{checkpoint}" if checkpoint else merged if args.run else MODEL
     path = resolve_run_dir(args.results_dir, args.label) / SKILLS_FILE
     if not args.limit and path.exists():
         sys.exit(f"{path} already exists: pick another --label.")
@@ -589,10 +631,13 @@ def main() -> int:
     skills_parser.add_argument("--limit", type=int, help="questions per task, for a quick trial that saves nothing")
     skills_parser.add_argument("--results-dir", type=Path, default=Path("results/scrapbench"))
     skills_parser.add_argument("--hours", type=float, default=3.0, help="the longest the job may run")
-    for sub in (sft_parser, grpo_parser, evaluate_parser, skills_parser):
+    merge_parser = commands.add_parser("merge", help="merge one saved step of a run that stopped before its merge")
+    merge_parser.add_argument("--run", required=True, help="the trained run's name on the Volume")
+    merge_parser.add_argument("--checkpoint", type=int, required=True, help="the saved step to merge")
+    for sub in (sft_parser, grpo_parser, evaluate_parser, skills_parser, merge_parser):
         sub.add_argument("--dry-run", action="store_true", help="check and print the plan; start nothing")
     args = parser.parse_args()
-    return {"sft": sft, "grpo": grpo, "evaluate": evaluate, "skills": skills}[args.command](args)
+    return {"sft": sft, "grpo": grpo, "evaluate": evaluate, "skills": skills, "merge": merge}[args.command](args)
 
 
 if __name__ == "__main__":
