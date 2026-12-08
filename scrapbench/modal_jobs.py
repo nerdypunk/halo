@@ -53,11 +53,15 @@ train_image = (
     .env({"HF_HOME": "/tmp/hf", "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"})
     .add_local_python_source("scrapbench")
 )
-# The Modal client goes into the vLLM image, whose PYTHONPATH sitecustomize would otherwise hide Modal's own.
+# The Modal client goes into the vLLM image, whose PYTHONPATH sitecustomize would otherwise hide Modal's own. The
+# 1.3.0 vLLM image has no `python` command, which Modal needs to read its Python version; Halo's later images add it.
 vllm_image = (
     modal.Image.from_registry(VLLM_IMAGE)
     .entrypoint([])
-    .run_commands(f"python3 -m pip install --no-cache-dir 'modal=={modal.__version__}'")
+    .run_commands(
+        'command -v python >/dev/null 2>&1 || ln -s "$(command -v python3)" /usr/local/bin/python',
+        f"python3 -m pip install --no-cache-dir 'modal=={modal.__version__}'",
+    )
     .env({"HF_HOME": "/tmp/hf"})
     .add_local_python_source("scrapbench")
 )
