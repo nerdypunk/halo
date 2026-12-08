@@ -1,0 +1,50 @@
+# SFT — Qwen3-4B LoRA copies the scripted ScrapBench player (scrapbench/scripted.py): honest games that ask traders
+# for prices, sell spare parts, buy the best parts the credits allow at the quoted prices, build and wait. One row per
+# game, ending on its first wait, with the moves as tools; every assistant turn trains. Its merged model is where
+# qwen3-4b-scrapbench.yaml's GRPO can start (model_name_or_path).
+# Data: python -m scrapbench.make_sft_dataset  (training seeds 2000 and up; GRPO uses 0-1999, the test 1,000,000+)
+# Launch: PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py <this config>
+
+# --- Model ---
+model_name_or_path: Qwen/Qwen3-4B-Instruct-2507
+
+# --- Dataset ---
+dataset:
+- ./data/scrapbench-scripted
+conversation_field: messages
+tools_field: tools
+assistant_message_template: "<|im_start|>assistant\n"
+
+# --- LoRA ---
+use_peft: true
+lora_r: 32
+lora_alpha: 64
+lora_target_modules: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]
+
+# --- Training ---
+per_device_train_batch_size: 4
+per_device_eval_batch_size: 4
+gradient_accumulation_steps: 4
+num_train_epochs: 1.0
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+learning_rate: 1.0e-04
+lr_scheduler_type: cosine
+warmup_steps: 10
+
+# --- Sequence Length & Packing ---
+max_length: 8192                 # a game renders to about 4,400 tokens, 6,300 at most
+packing: true
+
+# --- Output ---
+output_dir: checkpoints/sft-qwen3-4b-scrapbench-scripted-lora
+eval_strategy: steps
+eval_steps: 25
+save_steps: 50                   # and at the last step: the newest checkpoint is the finished adapter
+save_total_limit: 2
+save_only_model: true
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+report_to: []
