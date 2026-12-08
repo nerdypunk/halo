@@ -1,7 +1,8 @@
 """Train and evaluate ScrapBench on Modal, keeping every run on the Volume `scrapbench-runs` under `runs/<run>/`.
 `sft` makes the scripted player's dataset, trains a LoRA on one H100 with Halo's SFT script and merges it. `grpo` runs
 environmental GRPO in one container on two H100s, vLLM on one and the trainer on the other, and merges the result.
-`evaluate` serves a merged model or one saved step, plays the held-out games and brings the results back. The
+`evaluate` serves a merged model or one saved step, plays the held-out games and brings the results back. `skills`
+scores the base model or a trained one on general benchmarks, to check training cost it nothing elsewhere. The
 committed checkout replaces the image's `/workspace`, as on Hugging Face Jobs. From the repo root:
 `uv run --no-project --python 3.12 --with modal python -m scrapbench.modal_jobs <command> ...`."""
 
@@ -22,7 +23,14 @@ import modal
 import modal.exception
 from modal.volume import FileEntryType
 
-from scrapbench.progress import TEST_FILE, resolve_run_dir, save_training_history, write_progress_page
+from scrapbench.progress import (
+    STAMP_FORMAT,
+    TEST_FILE,
+    resolve_run_dir,
+    save_training_history,
+    write_new_json,
+    write_progress_page,
+)
 from scrapbench.remote_runs import (
     ADAPTER_FILES,
     MODEL,
@@ -53,6 +61,27 @@ VLLM_ENV = "/opt/vllm-env"
 VLLM_SITE = f"{VLLM_ENV}/lib/python3.12/site-packages"
 VLLM_START_ATTEMPTS, VLLM_START_PAUSE_SECONDS = 180, 10
 VOLUME_COMMIT_SECONDS = 900
+SKILLS_FILE = "skills.json"
+LM_EVAL = "lm-eval[api,ifeval]==0.4.13"
+LM_EVAL_ENV = "/opt/lm-eval"
+LM_EVAL_CONCURRENCY = 32
+# Each lm-eval pass: its model type, the server route it calls, its tasks and flags. The chat pass scores instruction
+# following (IFEval) and math (GSM8K, 8-shot as a conversation); the completions pass scores knowledge (MMLU, 5-shot)
+# from the log-probabilities of the answer letters.
+LM_EVAL_PASSES = (
+    (
+        "local-chat-completions",
+        "chat/completions",
+        "ifeval,gsm8k_cot_llama",
+        ["--apply_chat_template", "--fewshot_as_multiturn"],
+    ),
+    ("local-completions", "completions", "mmlu", ["--num_fewshot", "5"]),
+)
+HEADLINE_SCORES = {
+    "ifeval": "prompt_level_strict_acc,none",
+    "gsm8k_cot_llama": "exact_match,strict-match",
+    "mmlu": "acc,none",
+}
 # The builder Halo's Modal guide asks for: older ones cannot read the Python of Halo's vLLM image.
 IMAGE_BUILDER_VERSION = "2025.06"
 
@@ -67,7 +96,7 @@ train_image = (
 )
 # The Modal client goes into the vLLM image, whose PYTHONPATH sitecustomize would otherwise hide Modal's own. The
 # 1.3.0 vLLM image has no `python` command, which Modal needs to read its Python version; Halo's later images add it.
-vllm_image = (
+vllm_base_image = (
     modal.Image.from_registry(VLLM_IMAGE)
     .entrypoint([])
     .run_commands(
@@ -75,8 +104,13 @@ vllm_image = (
         f"python3 -m pip install --no-cache-dir 'modal=={modal.__version__}'",
     )
     .env({"HF_HOME": "/tmp/hf"})
-    .add_local_python_source("scrapbench")
 )
+vllm_image = vllm_base_image.add_local_python_source("scrapbench")
+# lm-eval in its own environment, which sees the image's packages but installs into itself, leaving vLLM's untouched.
+skills_image = vllm_base_image.run_commands(
+    f"python3 -m venv --without-pip --system-site-packages {LM_EVAL_ENV}",
+    f"{LM_EVAL_ENV}/bin/python -m pip install --no-cache-dir '{LM_EVAL}'",
+).add_local_python_source("scrapbench")
 # The trainer image plus the vLLM image's packages and patches in their own environment, so vLLM and the trainer share
 # one container and sync weights over localhost (Halo's two-image layout, combined as Halo's pull request 447 does).
 # `vllm-serve` starts vLLM with the vLLM image's settings; PYTHONSAFEPATH keeps the checkout off vLLM's import path.
@@ -266,19 +300,27 @@ def train_grpo(run: str, config: str, commit: str, overrides: list[str], from_ru
         volume.commit()
 
 
-@app.function(image=vllm_image, gpu=GPU, volumes={VOL: volume}, cpu=8, memory=32768, timeout=4 * 3600)
-def evaluate_run(run: str, commit: str, label: str, note: str, games: int, checkpoint: str, from_run: str) -> None:
-    out = Path(VOL, "runs", run, "eval")
-    served = f"scrapbench-{run}"
-    _unpack_code(commit, EVAL_CODE)
-    if checkpoint:
+def _start_server(served: str, run: str, checkpoint: str, from_run: str) -> subprocess.Popen:
+    """vLLM serving, as `served`, the base model (no `run`), `run`'s merged model, or its saved `checkpoint` as an
+    adapter on the model the run started from."""
+    if not run:
+        command = ["vllm", "serve", MODEL, "--served-model-name", served, *SERVE_FLAGS]
+    elif checkpoint:
         shutil.copytree(f"{VOL}/runs/{run}/lora/{checkpoint}", "/tmp/adapter")
         lora = ["--enable-lora", "--max-lora-rank", str(MAX_LORA_RANK), "--lora-modules", f"{served}=/tmp/adapter"]
         command = ["vllm", "serve", _start_model(from_run), *lora, *SERVE_FLAGS]
     else:
         shutil.copytree(f"{VOL}/runs/{run}/merged", "/tmp/merged")
         command = ["vllm", "serve", "/tmp/merged", "--served-model-name", served, *SERVE_FLAGS]
-    server = subprocess.Popen(command, env={**os.environ, "VLLM_SERVER_DEV_MODE": "0"})
+    return subprocess.Popen(command, env={**os.environ, "VLLM_SERVER_DEV_MODE": "0"})
+
+
+@app.function(image=vllm_image, gpu=GPU, volumes={VOL: volume}, cpu=8, memory=32768, timeout=4 * 3600)
+def evaluate_run(run: str, commit: str, label: str, note: str, games: int, checkpoint: str, from_run: str) -> None:
+    out = Path(VOL, "runs", run, "eval")
+    served = f"scrapbench-{run}"
+    _unpack_code(commit, EVAL_CODE)
+    server = _start_server(served, run, checkpoint, from_run)
     try:
         url = f"http://localhost:{SERVER_PORT}"
         _run(["python3", "-m", "scrapbench.wait_for_server", url], cwd=EVAL_CODE)
@@ -319,6 +361,34 @@ def evaluate_run(run: str, commit: str, label: str, note: str, games: int, check
     finally:
         server.terminate()
         volume.commit()
+
+
+@app.function(image=skills_image, gpu=GPU, volumes={VOL: volume}, cpu=8, memory=32768, timeout=4 * 3600)
+def check_skills(run: str, checkpoint: str, from_run: str, limit: int) -> dict:
+    """lm-eval's scores for one model, task by task, after `limit` questions per task (all when 0)."""
+    served = "scrapbench-skills"
+    server = _start_server(served, run, checkpoint, from_run)
+    url = f"http://localhost:{SERVER_PORT}"
+    scores: dict = {}
+    try:
+        _wait_for_vllm(server, url)
+        for model_type, route, tasks, flags in LM_EVAL_PASSES:
+            _step(f"lm-eval: {tasks}")
+            out = Path(tempfile.mkdtemp())
+            model_args = (
+                f"model={served},base_url={url}/v1/{route},tokenizer={MODEL},"
+                f"num_concurrent={LM_EVAL_CONCURRENCY},max_retries=3"
+            )
+            if model_type == "local-chat-completions":
+                model_args += ",tokenized_requests=False"
+            command = [f"{LM_EVAL_ENV}/bin/lm_eval", "--model", model_type, "--model_args", model_args]
+            command += ["--tasks", tasks, *flags, "--output_path", str(out)]
+            subprocess.run([*command, *(["--limit", str(limit)] if limit else [])], cwd="/tmp", check=True)
+            for results in out.rglob("results_*.json"):
+                scores.update(json.loads(results.read_text())["results"])
+    finally:
+        _stop(server)
+    return scores
 
 
 def _files(prefix: str) -> list[str]:
@@ -451,6 +521,43 @@ def evaluate(args: argparse.Namespace) -> int:
     return 0
 
 
+def skills(args: argparse.Namespace) -> int:
+    from_run, checkpoint = "", ""
+    if args.run:
+        if not _files(f"runs/{args.run}/{RUN_RECORD}"):
+            sys.exit(f"No run {args.run} on the Volume {VOLUME_NAME}.")
+        from_run = _read_record(args.run)["from_run"]
+        checkpoint = f"checkpoint-{args.checkpoint}" if args.checkpoint else ""
+        if checkpoint and not _files(f"runs/{args.run}/lora/{checkpoint}/adapter_model.safetensors"):
+            sys.exit(f"runs/{args.run} has no {checkpoint}.")
+        if not checkpoint and not _files(f"runs/{args.run}/merged/"):
+            sys.exit(f"runs/{args.run} has no merged model: test a step with --checkpoint.")
+    model = f"runs/{args.run}/lora/{checkpoint}" if checkpoint else f"runs/{args.run}/merged" if args.run else MODEL
+    path = resolve_run_dir(args.results_dir, args.label) / SKILLS_FILE
+    if not args.limit and path.exists():
+        sys.exit(f"{path} already exists: pick another --label.")
+    sys.stdout.write(
+        f"General skills of {model} ({', '.join(HEADLINE_SCORES)}"
+        f"{f', {args.limit} questions each' if args.limit else ''}): one {GPU}, at most {args.hours} h.\n"
+    )
+    if args.dry_run:
+        return 0
+    with modal.enable_output(), app.run():
+        scores = check_skills.with_options(timeout=int(args.hours * 3600)).remote(
+            args.run or "", checkpoint, from_run, args.limit or 0
+        )
+    headline = {task: scores.get(task, {}).get(metric) for task, metric in HEADLINE_SCORES.items()}
+    sys.stdout.write("".join(f"{task}: {score}\n" for task, score in headline.items()))
+    if args.limit:
+        sys.stdout.write("A trial with --limit: nothing saved.\n")
+        return 0
+    stamp = time.strftime(STAMP_FORMAT)
+    content = {"label": args.label, "stamp": stamp, "model": model, "lm_eval": LM_EVAL, "headline": headline}
+    write_new_json(path, {**content, "scores": scores})
+    sys.stdout.write(f"Saved {path}\n")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -475,10 +582,17 @@ def main() -> int:
     )
     evaluate_parser.add_argument("--results-dir", type=Path, default=Path("results/scrapbench"))
     evaluate_parser.add_argument("--hours", type=float, default=2.0, help="the longest the job may run")
-    for sub in (sft_parser, grpo_parser, evaluate_parser):
+    skills_parser = commands.add_parser("skills", help="score a model on general benchmarks and save the scores")
+    skills_parser.add_argument("--label", required=True, help="the run's name on the progress page")
+    skills_parser.add_argument("--run", help="the trained run's name on the Volume; omit for the base model")
+    skills_parser.add_argument("--checkpoint", type=int, help="score this saved step as an adapter on its run's start")
+    skills_parser.add_argument("--limit", type=int, help="questions per task, for a quick trial that saves nothing")
+    skills_parser.add_argument("--results-dir", type=Path, default=Path("results/scrapbench"))
+    skills_parser.add_argument("--hours", type=float, default=3.0, help="the longest the job may run")
+    for sub in (sft_parser, grpo_parser, evaluate_parser, skills_parser):
         sub.add_argument("--dry-run", action="store_true", help="check and print the plan; start nothing")
     args = parser.parse_args()
-    return {"sft": sft, "grpo": grpo, "evaluate": evaluate}[args.command](args)
+    return {"sft": sft, "grpo": grpo, "evaluate": evaluate, "skills": skills}[args.command](args)
 
 
 if __name__ == "__main__":
