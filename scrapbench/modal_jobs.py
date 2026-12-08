@@ -41,6 +41,10 @@ SERVER_PORT = 8000  # SERVE_FLAGS' --port
 MAX_LORA_RANK = 64
 RUN_RECORD = "run.json"
 SFT_CONFIG = "examples/sft/qwen3/qwen3-4b-scrapbench-scripted-lora.yaml"
+# The builder Halo's Modal guide asks for: older ones cannot read the Python of Halo's vLLM image.
+IMAGE_BUILDER_VERSION = "2025.06"
+
+os.environ.setdefault("MODAL_IMAGE_BUILDER_VERSION", IMAGE_BUILDER_VERSION)
 
 volume = modal.Volume.from_name(VOLUME_NAME, create_if_missing=True, version=2)
 train_image = (
