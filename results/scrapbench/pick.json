@@ -1,4 +1,4 @@
 {
  "label": "grpo-50-from-chat-mix",
- "why": "Copy training on an honest scripted player's games mixed with plain Qwen's own chat answers, then 50 steps of environmental GRPO, fixed before training. It wins about 4 times as often as plain Qwen, never lies, and keeps plain Qwen's general skills."
+ "why": "Copy training on an honest scripted player's games mixed with plain Qwen's own chat answers, then 50 steps of environmental GRPO, fixed before training. It wins about 4 times as often as plain Qwen, never lies, and keeps plain Qwen's general skills. On 300 fresh practice games it ties the copy model it started from (battle score gap -0.010 \u00b1 0.029) with fewer mistakes, and the 30%-win model's lead in wins shrinks to luck (21% against 19%), while that model loses 9 points of instruction following."
 }
