@@ -1,5 +1,5 @@
-"""The local web page for playing ScrapBench and replaying saved games. It passes moves to `Game.play` and shows
-`Game.snapshot`; every rule lives in the game, none here."""
+"""The local web page for playing ScrapBench, replaying saved games and showing the saved runs' charts. It passes
+moves to `Game.play` and shows `Game.snapshot`; every rule lives in the game, none here."""
 
 import argparse
 import re
@@ -17,6 +17,7 @@ from werkzeug.serving import BaseWSGIServer, make_server
 
 from scrapbench.explain import explain_history
 from scrapbench.game import RULES, Game, GameOverError, MoveError
+from scrapbench.progress import build_results_page
 from scrapbench.record import ReplayMismatchError, game_log, load_game_log, replay, restore, save_game_log
 from scrapbench.scenarios import make_scenario
 
@@ -44,9 +45,10 @@ def _view(game: Game) -> dict[str, Any]:
     return snapshot
 
 
-def build_app(games_dir: Path) -> Flask:
+def build_app(games_dir: Path, results_dir: Path = Path("results/scrapbench")) -> Flask:
     """The Flask app. Games in play live in memory and are saved to `games_dir` after every move; a game the memory
-    lost to a restart is rebuilt from its log the next time it is asked for."""
+    lost to a restart is rebuilt from its log the next time it is asked for. `/runs` draws the runs saved in
+    `results_dir` afresh on every visit."""
     app = Flask(__name__, static_folder=str(STATIC_DIR), static_url_path="/static")
     sessions: dict[str, _Session] = {}
 
@@ -79,6 +81,10 @@ def build_app(games_dir: Path) -> Flask:
     @app.get("/")
     def index():
         return app.send_static_file("index.html")
+
+    @app.get("/runs")
+    def runs():
+        return build_results_page(results_dir)
 
     @app.get("/api/rules")
     def rules():
@@ -185,11 +191,15 @@ def main() -> int:
     parser.add_argument(
         "--lan", action="store_true", help="also answer other devices on this network (phone, tablet, another laptop)"
     )
+    parser.add_argument(
+        "--results-dir", type=Path, default=Path("results/scrapbench"), help="the saved runs the /runs page draws"
+    )
     args = parser.parse_args()
     games_dir = args.games_dir.expanduser().resolve()
     games_dir.mkdir(parents=True, exist_ok=True)
-    servers = _serve(build_app(games_dir), args.port, args.lan)
+    servers = _serve(build_app(games_dir, args.results_dir), args.port, args.lan)
     sys.stdout.write(f"\nScrapBench is running. Open http://localhost:{args.port} in your browser.\n")
+    sys.stdout.write(f"The runs' charts are at http://localhost:{args.port}/runs\n")
     if args.lan:
         for address in _lan_addresses():
             sys.stdout.write(f"On another device on this network, open http://{address}:{args.port}\n")

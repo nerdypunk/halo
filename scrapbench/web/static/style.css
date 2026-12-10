@@ -71,7 +71,7 @@ h2 { font-size: 1em; font-weight: normal; margin: 10px 0 4px; color: var(--theme
   padding: 2px 8px;
   text-shadow: inherit;
 }
-.button { cursor: pointer; text-transform: uppercase; }
+.button { cursor: pointer; text-transform: uppercase; text-decoration: none; }
 .button:hover:not(:disabled), .button:focus-visible { background: var(--theme-line); color: var(--theme-background); text-shadow: none; }
 .button.primary { border-width: 2px; }
 .button:disabled { opacity: 0.35; cursor: not-allowed; }

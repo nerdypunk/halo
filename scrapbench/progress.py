@@ -619,17 +619,21 @@ def build_page(
     )
 
 
-def write_progress_page(results_dir: Path) -> Path:
-    """Rebuild `results_dir/progress.html` from every run saved there; return its path."""
-    path = results_dir / PAGE_NAME
-    page = build_page(
+def build_results_page(results_dir: Path) -> str:
+    """The page drawn from every run saved in `results_dir`."""
+    return build_page(
         load_runs(results_dir),
         load_training_runs(results_dir),
         load_skills(results_dir),
         load_pick(results_dir),
         load_runs(results_dir, VALIDATION_FILE),
     )
-    path.write_text(page, encoding="utf-8")
+
+
+def write_progress_page(results_dir: Path) -> Path:
+    """Rebuild `results_dir/progress.html` from every run saved there; return its path."""
+    path = results_dir / PAGE_NAME
+    path.write_text(build_results_page(results_dir), encoding="utf-8")
     return path
 
 

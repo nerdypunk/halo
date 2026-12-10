@@ -23,6 +23,15 @@ def test_the_page_and_the_rules_are_served(client):
     assert "tank needs" in client.get("/api/rules").get_json()["rules"]
 
 
+def test_the_runs_page_is_drawn_from_the_saved_runs_and_linked_from_the_game_page(tmp_path):
+    results = tmp_path / "results"
+    results.mkdir()
+    client = build_app(tmp_path, results).test_client()
+
+    assert b'href="/runs"' in client.get("/").data
+    assert b"No evaluations saved yet" in client.get("/runs").data
+
+
 def test_a_new_game_starts_from_the_chosen_seed_and_is_saved(client, tmp_path):
     data = _start(client, seed=3)
     assert data["state"]["seed"] == 3 and data["state"]["turn"] == 1
