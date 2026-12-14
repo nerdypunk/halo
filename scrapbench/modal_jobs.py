@@ -819,6 +819,7 @@ def main() -> int:
         merge_parser,
         chat_mix_parser,
         publish_parser,
+        score_parser,
     ):
         sub.add_argument("--dry-run", action="store_true", help="check and print the plan; start nothing")
     args = parser.parse_args()
@@ -830,6 +831,7 @@ def main() -> int:
         "merge": merge,
         "chat-mix": chat_mix,
         "publish": publish,
+        "score": score,
     }[args.command](args)
 
 
