@@ -400,19 +400,9 @@ def evaluate_run(
 def score_hub_model(model: str, commit: str, label: str, note: str, games: int) -> bytes:
     """Serve any Hub model with vLLM, play `games` test games with it, and return the results file."""
     _unpack_code(commit, EVAL_CODE)
-    server = subprocess.Popen(["vllm", "serve", model, *SERVE_FLAGS], env={**os.environ, "VLLM_SERVER_DEV_MODE": "0"})
     out = Path("/tmp/score")
-    try:
-        url = f"http://localhost:{SERVER_PORT}"
-        _run(["python3", "-m", "scrapbench.wait_for_server", url], cwd=EVAL_CODE)
-        _step(f"playing {games} test games")
-        command = ["python3", "-m", "scrapbench.evaluate", "--base-url", f"{url}/v1", "--model", model]
-        command += ["--base-model", MODEL, "--api-key-env", "VLLM_API_KEY", "--label", label, "--note", note]
-        command += ["--code-commit", commit, "--games", str(games), "--concurrency", "16", "--request-timeout", "120"]
-        command += ["--results-dir", str(out / "results"), "--games-dir", str(out / "games")]
-        _run(command, cwd=EVAL_CODE, env={"VLLM_API_KEY": "none"})
-    finally:
-        server.terminate()
+    env = {"SCORE_DIR": str(out), "SCRAPBENCH_GAMES": str(games), "SCRAPBENCH_COMMIT": commit, "SCORE_NOTE": note}
+    _run(["bash", "scrapbench/score_on_gpu.sh", model, label], cwd=EVAL_CODE, env=env)
     return resolve_results_file(out / "results", label, "test").read_bytes()
 
 
