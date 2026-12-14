@@ -50,6 +50,7 @@ TRAINING_KEYS = (
 AVERAGE_WINDOW = 5
 STAMP_FORMAT = "%Y%m%d-%H%M%S"
 GOOD, MIDDLE, BAD, NEUTRAL, DIM, TEXT = "#39ff6a", "#d8ff5c", "#ff3b3b", "#1d3a24", "#2f9c52", "#5dff86"
+HOT = "#c6ffd3"  # the brightest a green phosphor gets; never white
 
 
 @dataclass(frozen=True)
@@ -553,19 +554,19 @@ h1 {{ letter-spacing: 4px; margin-bottom: 4px; }} h2 {{ font-size: 18px; margin:
 p, .hint, .run-detail, .change {{ color:{DIM}; font-size: 13px; }} .change {{ display:block; margin-top:4px; }}
 .tiles {{ display:grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 20px 0 32px; }}
 .tile {{ border:1px solid {DIM}; padding: 12px; }} .tile-title {{ font-size: 13px; }}
-.tile-value {{ font-size: 34px; color:#fff; margin-top: 6px; }}
+.tile-value {{ font-size: 34px; color:{HOT}; margin-top: 6px; }}
 .chart {{ border-top: 1px solid {NEUTRAL}; padding: 18px 0; }}
 svg {{ width: 100%; height: auto; }} svg text {{ font-family: ui-monospace, Menlo, monospace; }} .run-name {{ fill:{TEXT}; color:{TEXT}; font-size: 14px; }}
-svg .run-detail {{ fill:{DIM}; font-size: 11px; }} .value {{ fill:#fff; font-size: 15px; }}
+svg .run-detail {{ fill:{DIM}; font-size: 11px; }} .value {{ fill:{HOT}; font-size: 15px; }}
 .grid-run {{ margin: 14px 0 22px; }} .grid {{ display:flex; flex-wrap:wrap; gap:3px; max-width: 520px; margin-top: 6px; }}
 .game {{ width: 20px; height: 20px; display:inline-block; box-sizing: border-box; }}
 .curves {{ display:grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; margin-top: 10px; }}
-.note {{ color:#fff; font-size: 13px; margin: 2px 0 6px; }} .runs li {{ margin-bottom: 10px; }}
+.note {{ color:{HOT}; font-size: 13px; margin: 2px 0 6px; }} .runs li {{ margin-bottom: 10px; }}
 .game.lied {{ border: 4px solid {BAD}; }} .legend .game {{ vertical-align: middle; margin: 0 4px 0 14px; }}
 
 .pick {{ border: 2px solid {GOOD}; padding: 14px 18px; margin: 20px 0 28px; }}
-.checks {{ color:#fff; }} tr.picked td {{ background:{NEUTRAL}; color:#fff; font-weight: bold; }}
-svg .run-name.picked {{ fill:#fff; font-weight: bold; }} .checks b {{ color:{GOOD}; }}
+.checks {{ color:{HOT}; }} tr.picked td {{ background:{NEUTRAL}; color:{HOT}; font-weight: bold; }}
+svg .run-name.picked {{ fill:{HOT}; font-weight: bold; }} .checks b {{ color:{GOOD}; }}
 .table-wrap {{ overflow-x: auto; }} table {{ border-collapse: collapse; font-size: 12px; margin-top: 8px; }}
 td, th {{ border: 1px solid {NEUTRAL}; padding: 4px 8px; text-align: right; }} th {{ color:{DIM}; }}
 td:first-child, td:nth-child(2) {{ text-align: left; }}
