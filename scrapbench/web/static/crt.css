@@ -188,3 +188,13 @@ body > main { animation: hum 7s ease-in-out infinite; }
   body, .crt::before, .crt::after, .crt-roll, body > main { animation: none; }
   .crt-boot { display: none; }
 }
+
+/* Status-display type and furniture: tall condensed caps, solid title bars, double-ruled panels, dashed rules */
+:root { --display: "Oswald", "Arial Narrow", sans-serif; }
+.brand, .intro-title, .result h2 { font-family: var(--display); font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
+.panel { outline: 1px solid var(--theme-line-dim, #0f5a24); outline-offset: 3px; }
+.sidebar-body > h2 {
+  display: block; background: var(--theme-line, #39ff6a); color: var(--theme-background, #000); border: 0;
+  padding: 3px 8px; letter-spacing: 0.16em; text-shadow: none; font-weight: 600;
+  box-shadow: 0 0 10px var(--theme-glow, rgba(57, 255, 106, 0.4));
+}
