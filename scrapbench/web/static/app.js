@@ -508,7 +508,7 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "ArrowLeft") showStep(view.stepIndex - 1);
 });
 
-setExplainMode(stored("scrapbench.explain") === "on");
+setExplainMode(stored("scrapbench.explain") !== "off");
 for (const side of ["left", "right"]) setFolded(side, stored(`scrapbench.fold.${side}`) === "on");
 renderHud();
 report(loadRules());
