@@ -94,6 +94,11 @@ select {
   background-repeat: no-repeat;
 }
 select option { background: var(--theme-background); color: var(--theme-text); }
+/* Saved games: won in blue, lost in red */
+select option.won { color: #6fd0ff; text-shadow: 0 0 6px rgba(111, 208, 255, 0.6); }
+select option.lost { color: #ff5f56; text-shadow: 0 0 6px rgba(255, 95, 86, 0.55); }
+select:has(option.won:checked) { color: #6fd0ff; border-color: #6fd0ff; }
+select:has(option.lost:checked) { color: #ff5f56; border-color: #ff5f56; }
 input[type="number"] { appearance: textfield; -moz-appearance: textfield; }
 input[type="number"]::-webkit-inner-spin-button, input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 input[type="checkbox"], input[type="radio"] {
@@ -125,7 +130,7 @@ input:checked::before { transform: scale(1); }
   select option { padding: 4px 12px; min-height: 26px; white-space: nowrap; }
   select option::checkmark { content: "> "; color: var(--theme-line); }
   select option:hover, select option:focus-visible { background: var(--theme-line); color: var(--theme-background); text-shadow: none; outline: none; }
-  select option:checked { color: var(--theme-line); }
+  select option:checked:not(.won):not(.lost) { color: var(--theme-line); }
 }
 
 /* Thin phosphor scrollbars wherever a panel scrolls */

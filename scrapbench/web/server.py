@@ -142,6 +142,7 @@ def build_app(games_dir: Path, results_dir: Path = Path("results/scrapbench")) -
                     "started": log["started"],
                     "turns": len(log["turns"]),
                     "score": result["total"] if result else None,
+                    "won": result["won"] if result else None,
                 }
             )
         return jsonify({"logs": found})

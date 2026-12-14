@@ -87,8 +87,11 @@ async function loadLogs() {
   select.replaceChildren();
   if (logs.length === 0) select.append(new Option("NO SAVED GAMES", ""));
   for (const log of logs) {
-    const score = log.done ? `SCORE ${log.score.toFixed(2)}` : `UNFINISHED T${log.turns + 1}`;
-    select.append(new Option(`${log.started.replace("T", " ").slice(5, 16)} SEED ${log.seed} ${log.player.toUpperCase()} ${score}`, log.name));
+    const outcome = !log.done ? "" : log.won ? "WON " : "LOST ";
+    const score = log.done ? `${outcome}SCORE ${log.score.toFixed(2)}` : `UNFINISHED T${log.turns + 1}`;
+    const option = new Option(`${log.started.replace("T", " ").slice(5, 16)} SEED ${log.seed} ${log.player.toUpperCase()} ${score}`, log.name);
+    if (log.done) option.className = log.won ? "won" : "lost";
+    select.append(option);
   }
   // Open on a game that has moves to watch, not on one just started
   const watchable = logs.findIndex((log) => log.turns > 0);
