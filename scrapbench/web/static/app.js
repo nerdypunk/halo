@@ -90,6 +90,9 @@ async function loadLogs() {
     const score = log.done ? `SCORE ${log.score.toFixed(2)}` : `UNFINISHED T${log.turns + 1}`;
     select.append(new Option(`${log.started.replace("T", " ").slice(5, 16)} SEED ${log.seed} ${log.player.toUpperCase()} ${score}`, log.name));
   }
+  // Open on a game that has moves to watch, not on one just started
+  const watchable = logs.findIndex((log) => log.turns > 0);
+  if (watchable > 0) select.selectedIndex = watchable;
   updateContinuePicked();
 }
 
@@ -171,6 +174,10 @@ function updateContinuePicked() {
 
 async function openReplay(name) {
   const data = await api(`/api/logs/${encodeURIComponent(name)}`);
+  if (data.steps.length < 2) {
+    showError("THIS GAME HAS NO MOVES YET, SO THERE IS NOTHING TO REPLAY. PRESS CONTINUE TO PLAY IT.");
+    return;
+  }
   view.mode = "replay";
   view.steps = data.steps;
   view.replayOf = data.log;
