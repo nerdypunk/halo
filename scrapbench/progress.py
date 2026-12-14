@@ -50,7 +50,7 @@ TRAINING_KEYS = (
 AVERAGE_WINDOW = 5
 STAMP_FORMAT = "%Y%m%d-%H%M%S"
 GOOD, MIDDLE, BAD, NEUTRAL, DIM, TEXT = "#39ff6a", "#d8ff5c", "#ff3b3b", "#1d3a24", "#2f9c52", "#5dff86"
-HOT = "#c6ffd3"  # the brightest a green phosphor gets; never white
+HOT = "#ffb22e"  # amber phosphor for the numbers that matter; never white
 
 
 @dataclass(frozen=True)
@@ -554,7 +554,7 @@ h1 {{ letter-spacing: 4px; margin-bottom: 4px; }} h2 {{ font-size: 18px; margin:
 p, .hint, .run-detail, .change {{ color:{DIM}; font-size: 13px; }} .change {{ display:block; margin-top:4px; }}
 .tiles {{ display:grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 20px 0 32px; }}
 .tile {{ border:1px solid {DIM}; padding: 12px; }} .tile-title {{ font-size: 13px; }}
-.tile-value {{ font-size: 34px; color:{HOT}; margin-top: 6px; }}
+.tile-value {{ font-size: 34px; color:{HOT}; margin-top: 6px; text-shadow: 0 0 1px currentColor, 0 0 12px rgba(255,140,0,.55); }}
 .chart {{ border-top: 1px solid {NEUTRAL}; padding: 18px 0; }}
 svg {{ width: 100%; height: auto; }} svg text {{ font-family: ui-monospace, Menlo, monospace; }} .run-name {{ fill:{TEXT}; color:{TEXT}; font-size: 14px; }}
 svg .run-detail {{ fill:{DIM}; font-size: 11px; }} .value {{ fill:{HOT}; font-size: 15px; }}

@@ -16,6 +16,7 @@ body {
   text-shadow: 0 0 6px var(--theme-glow);
 }
 [hidden] { display: none !important; }
+:root { --amber: #ffb22e; --amber-glow: rgba(255, 140, 0, 0.55); }
 h1, h2, p { margin: 0; }
 h2 {
   font-size: 0.85em; font-weight: normal; letter-spacing: 0.18em;
@@ -151,7 +152,7 @@ label { display: flex; flex-direction: column; gap: 2px; color: var(--theme-text
   background: var(--theme-panel);
   border-bottom: 1px solid var(--theme-line-dim);
 }
-.brand { font-size: 1.6em; font-weight: normal; letter-spacing: 0.3em; color: var(--theme-line); }
+.brand { font-size: 1.6em; font-weight: normal; letter-spacing: 0.3em; color: var(--amber); text-shadow: 0 0 1px currentColor, 0 0 10px var(--amber-glow); }
 .status { display: flex; gap: 20px; }
 .stat { color: var(--theme-text-dim); }
 .status b { font-weight: normal; color: var(--theme-line); margin-left: 4px; }
@@ -174,7 +175,7 @@ label { display: flex; flex-direction: column; gap: 2px; color: var(--theme-text
 }
 
 .intro { position: absolute; top: 56%; left: 50%; transform: translate(-50%, -50%); width: min(520px, 90%); display: grid; gap: 12px; }
-.intro-title { color: var(--theme-line); font-size: 1.3em; }
+.intro-title { color: var(--amber); font-size: 1.3em; text-shadow: 0 0 1px currentColor, 0 0 10px var(--amber-glow); }
 .continue-box { display: grid; gap: 8px; padding: 10px; border: 1px dashed var(--theme-line); }
 
 /* Side columns: solid, scrolling on their own, foldable to a thin rail */
@@ -196,9 +197,10 @@ label { display: flex; flex-direction: column; gap: 2px; color: var(--theme-text
 .readout { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0 4px; }
 .readout-cell { border: 1px solid var(--theme-line-dim); background: rgba(57, 255, 106, 0.04); padding: 6px 10px 4px; }
 .readout-cell span { display: block; color: var(--theme-text-dim); font-size: 0.8em; letter-spacing: 0.16em; }
+.readout-cell { border-color: rgba(255, 166, 0, 0.35); background: rgba(255, 166, 0, 0.04); }
 .readout-cell b {
-  display: block; font-weight: normal; font-size: 2.6em; line-height: 1; color: var(--theme-line);
-  text-shadow: 0 0 6px var(--theme-glow), 0 0 18px var(--theme-glow);
+  display: block; font-weight: normal; font-size: 2.6em; line-height: 1; color: var(--amber);
+  text-shadow: 0 0 1px currentColor, 0 0 6px var(--amber-glow), 0 0 18px var(--amber-glow);
 }
 .fold, .rail {
   font: inherit; color: var(--theme-text-dim); background: transparent; border: 1px solid transparent;
