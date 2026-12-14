@@ -1,47 +1,115 @@
-/* The CRT screen every ScrapBench page sits behind: phosphor glow, scanlines, a shadow mask, a rolling refresh band,
-   grain, a curved dark bezel and a faint glass glare. Add it with <div class="crt" aria-hidden="true"></div>. */
+/* The CRT monitor every ScrapBench page sits inside: a moulded housing with a curved glass screen, phosphor glow and
+   convergence fringing on the text, scanlines over a shadow mask, a rolling refresh band, grain and glare. Add it with
+   <div class="crt" aria-hidden="true"></div><div class="crt-roll" aria-hidden="true"></div> and the bezel below. */
 
-body { text-shadow: 0 0 1px currentColor, 0 0 6px rgba(57, 255, 106, 0.35); }
+:root {
+  --bezel-side: 22px;
+  --bezel-top: 22px;
+  --bezel-bottom: 44px;
+  --screen-radius: 34px;
+  --phosphor: rgba(57, 255, 106, 0.55);
+}
 
+html { background: #0b0d0c; scrollbar-width: none; }
+html::-webkit-scrollbar { display: none; }
+body {
+  padding: var(--bezel-top) var(--bezel-side) var(--bezel-bottom);
+  /* Phosphor: a hot core, a soft bloom, and the red and blue beams landing a hair apart */
+  text-shadow:
+    0 0 1px currentColor,
+    0 0 4px var(--phosphor),
+    0 0 14px rgba(57, 255, 106, 0.28),
+    -0.7px 0 0.5px rgba(255, 40, 90, 0.38),
+    0.7px 0 0.5px rgba(40, 170, 255, 0.38);
+  animation: crt-converge 3.2s steps(1) infinite;
+}
+
+/* The glass: vignette falling into the tube's curved edge, and the screen's rounded corners cut from the housing */
 .crt {
-  position: fixed; inset: 0; z-index: 1000; pointer-events: none;
-  border-radius: 26px;
-  box-shadow: 0 0 0 200px #000, inset 0 0 0 2px rgba(0, 0, 0, 0.9), inset 0 0 90px 28px rgba(0, 0, 0, 0.85);
-  animation: crt-flicker 0.11s infinite alternate;
+  position: fixed; z-index: 1000; pointer-events: none;
+  top: var(--bezel-top); left: var(--bezel-side); right: var(--bezel-side); bottom: var(--bezel-bottom);
+  border-radius: var(--screen-radius);
+  box-shadow:
+    0 0 0 3px #050605,
+    0 0 0 5px #262b28,
+    0 0 0 80px #161a18,
+    inset 0 0 0 2px rgba(0, 0, 0, 0.95),
+    inset 0 0 40px 12px rgba(0, 0, 0, 0.75),
+    inset 0 0 160px 40px rgba(0, 0, 0, 0.55);
 }
 /* Scanlines over a red-green-blue shadow mask */
 .crt::before {
   content: ""; position: absolute; inset: 0; border-radius: inherit;
   background:
-    repeating-linear-gradient(to bottom, rgba(0, 0, 0, 0.32) 0 1px, transparent 1px 3px),
-    repeating-linear-gradient(to right, rgba(255, 0, 60, 0.035) 0 1px, rgba(0, 255, 90, 0.035) 1px 2px,
-      rgba(0, 120, 255, 0.035) 2px 3px);
+    repeating-linear-gradient(to bottom, rgba(0, 0, 0, 0.38) 0 1px, transparent 1px 3px),
+    repeating-linear-gradient(to right, rgba(255, 0, 60, 0.05) 0 1px, rgba(0, 255, 90, 0.05) 1px 2px,
+      rgba(0, 120, 255, 0.05) 2px 3px);
+  animation: crt-flicker 0.09s infinite alternate;
 }
-/* Vignette, glass glare and grain */
+/* Barrel shading, the reflection of a room light on the glass, and grain */
 .crt::after {
   content: ""; position: absolute; inset: 0; border-radius: inherit;
   background:
-    radial-gradient(ellipse at 50% 45%, transparent 58%, rgba(0, 0, 0, 0.55) 88%, rgba(0, 0, 0, 0.9) 100%),
-    linear-gradient(125deg, rgba(200, 255, 220, 0.045) 0%, transparent 32%),
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.09'/%3E%3C/svg%3E");
+    radial-gradient(ellipse 75% 70% at 50% 48%, transparent 60%, rgba(0, 0, 0, 0.5) 86%, rgba(0, 0, 0, 0.92) 100%),
+    radial-gradient(ellipse 40% 22% at 28% 12%, rgba(210, 255, 225, 0.07), transparent 70%),
+    linear-gradient(118deg, rgba(200, 255, 220, 0.05) 0%, transparent 30%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.12'/%3E%3C/svg%3E");
   animation: crt-grain 0.4s steps(4) infinite;
 }
 /* The refresh band rolling down the tube */
 .crt-roll {
-  position: fixed; left: 0; right: 0; top: 0; height: 18vh; z-index: 1001; pointer-events: none;
-  background: linear-gradient(to bottom, transparent, rgba(120, 255, 160, 0.05) 50%, transparent);
-  animation: crt-roll 7s linear infinite;
+  position: fixed; z-index: 1001; pointer-events: none;
+  left: var(--bezel-side); right: var(--bezel-side); top: var(--bezel-top); height: 16vh;
+  background: linear-gradient(to bottom, transparent, rgba(120, 255, 160, 0.06) 50%, transparent);
+  animation: crt-roll 6.5s linear infinite;
 }
 
-@keyframes crt-flicker { from { opacity: 1; } to { opacity: 0.94; } }
+/* The housing around the glass (the screen's outer shadow paints the plastic): a model plate, vents, a power light */
+.crt-bezel { position: fixed; inset: 0; z-index: 1002; pointer-events: none; }
+.crt-plate {
+  position: absolute; left: 50%; bottom: 13px; transform: translateX(-50%);
+  font: 13px/1 "VT323", "Courier New", monospace; letter-spacing: 0.42em; color: #6d7a72;
+  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.8), 0 -1px 0 rgba(255, 255, 255, 0.06);
+  padding: 4px 12px; border: 1px solid rgba(255, 255, 255, 0.07); background: rgba(0, 0, 0, 0.25);
+  white-space: nowrap;
+}
+.crt-led {
+  position: absolute; right: 26px; bottom: 17px;
+  width: 8px; height: 8px; border-radius: 50%;
+  background: #39ff6a; box-shadow: 0 0 6px 2px rgba(57, 255, 106, 0.7), 0 0 16px rgba(57, 255, 106, 0.4);
+}
+.crt-vents {
+  position: absolute; left: 26px; bottom: 15px; width: 90px; height: 12px;
+  background: repeating-linear-gradient(to right, rgba(0, 0, 0, 0.7) 0 3px, transparent 3px 7px);
+  opacity: 0.8;
+}
+
+@keyframes crt-flicker { from { opacity: 1; } to { opacity: 0.7; } }
 @keyframes crt-grain {
-  0% { background-position: 0 0, 0 0, 0 0; }
-  25% { background-position: 0 0, 0 0, -40px 25px; }
-  50% { background-position: 0 0, 0 0, 30px -45px; }
-  75% { background-position: 0 0, 0 0, -20px -10px; }
+  0% { background-position: 0 0, 0 0, 0 0, 0 0; }
+  25% { background-position: 0 0, 0 0, 0 0, -40px 25px; }
+  50% { background-position: 0 0, 0 0, 0 0, 30px -45px; }
+  75% { background-position: 0 0, 0 0, 0 0, -20px -10px; }
 }
-@keyframes crt-roll { from { transform: translateY(-20vh); } to { transform: translateY(110vh); } }
+@keyframes crt-roll { from { transform: translateY(-18vh); } to { transform: translateY(100vh); } }
+/* The beams drift out of convergence for a moment now and then */
+@keyframes crt-converge {
+  0%, 90%, 100% {
+    text-shadow: 0 0 1px currentColor, 0 0 4px var(--phosphor), 0 0 14px rgba(57, 255, 106, 0.28),
+      -0.7px 0 0.5px rgba(255, 40, 90, 0.38), 0.7px 0 0.5px rgba(40, 170, 255, 0.38);
+  }
+  93% {
+    text-shadow: 0 0 1px currentColor, 0 0 4px var(--phosphor), 0 0 14px rgba(57, 255, 106, 0.28),
+      -1.6px 0 0.6px rgba(255, 40, 90, 0.45), 1.6px 0 0.6px rgba(40, 170, 255, 0.45);
+  }
+}
 
+@media (max-width: 700px) {
+  :root { --bezel-side: 8px; --bezel-top: 8px; --bezel-bottom: 26px; --screen-radius: 18px; }
+  .crt-plate { font-size: 11px; letter-spacing: 0.25em; bottom: 6px; }
+  .crt-vents { display: none; }
+  .crt-led { bottom: 9px; right: 14px; }
+}
 @media (prefers-reduced-motion: reduce) {
-  .crt, .crt::after, .crt-roll { animation: none; }
+  body, .crt::before, .crt::after, .crt-roll { animation: none; }
 }
