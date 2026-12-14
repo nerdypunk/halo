@@ -68,7 +68,7 @@ h1, h2, .brand, .intro-title, .readout-cell b {
 }
 /* The refresh band rolling down the tube */
 .crt-roll {
-  position: fixed; z-index: 1001; pointer-events: none;
+  position: fixed; z-index: 999; pointer-events: none;
   left: var(--bezel-side); right: var(--bezel-side); top: var(--bezel-top); height: 16vh;
   background: linear-gradient(to bottom, transparent, rgba(140, 225, 60, 0.06) 50%, transparent);
   animation: crt-roll 6.5s linear infinite;
@@ -81,14 +81,6 @@ h1, h2, .brand, .intro-title, .readout-cell b {
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07), inset 0 2px 1px rgba(255, 255, 255, 0.06),
     inset 0 -3px 6px rgba(0, 0, 0, 0.6), inset 0 0 0 6px #121513,
     0 0 0 80px #020401; /* the room behind the monitor, in the window's square corners */
-}
-.crt-bezel::before {
-  content: ""; position: absolute; inset: 0;
-  padding: calc(var(--bezel-top) - 5px) calc(var(--bezel-side) - 5px) calc(var(--bezel-bottom) - 5px);
-  background:
-    linear-gradient(to bottom, rgba(255, 255, 255, 0.05), transparent 18%, transparent 80%, rgba(0, 0, 0, 0.4));
-  -webkit-mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
-  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
 }
 .crt-plate {
   position: absolute; left: 50%; bottom: 13px; transform: translateX(-50%);
@@ -148,11 +140,11 @@ html.sb-booted .crt-bezel::after { animation: sb-glitch 0.55s steps(1) forwards;
 html.sb-booted body, body.sb-tearing { animation: sb-split 0.55s steps(1); }
 @keyframes sb-glitch {
   0% { opacity: 1; background-color: #041a02; transform: scaleY(0.03); }
-  10% { opacity: 1; background-color: rgba(4, 26, 2, 0.7); transform: translateX(-10px); background-position: 0 40px, 0 0; }
-  22% { opacity: 0.95; background-color: transparent; transform: translateX(12px) skewX(-7deg); background-position: 0 -70px, 0 2px; }
-  34% { opacity: 0.85; transform: translateX(-5px); background-position: 0 110px, 0 1px; }
-  48% { opacity: 0.6; transform: translateX(3px); background-position: 0 -30px, 0 3px; }
-  64% { opacity: 0.35; transform: none; background-position: 0 60px, 0 0; }
+  10% { opacity: 1; background-color: rgba(4, 26, 2, 0.7); background-position: 0 40px, 0 0; }
+  22% { opacity: 0.95; background-color: transparent; background-position: 0 -70px, 0 2px; }
+  34% { opacity: 0.85; background-position: 0 110px, 0 1px; }
+  48% { opacity: 0.6; background-position: 0 -30px, 0 3px; }
+  64% { opacity: 0.35; background-position: 0 60px, 0 0; }
   80% { opacity: 0.15; }
   100% { opacity: 0; }
 }
