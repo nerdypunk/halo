@@ -189,7 +189,9 @@ function showStep(index) {
 }
 
 async function stepForward() {
-  if (view.busy || view.stepIndex >= view.steps.length - 1) return;
+  // A click during an animation finishes it at once instead of being lost
+  if (view.busy) return scene.hurry();
+  if (view.stepIndex >= view.steps.length - 1) return;
   view.busy = true;
   renderHud();
   const prev = view.steps[view.stepIndex];
@@ -358,7 +360,8 @@ function renderReplayControls() {
   const last = view.steps.length - 1;
   $("replay-step").textContent = view.stepIndex === 0 ? `START / ${last} MOVES` : `MOVE ${view.stepIndex} / ${last}`;
   $("replay-first").disabled = $("replay-prev").disabled = view.busy || view.stepIndex === 0;
-  $("replay-next").disabled = $("replay-last").disabled = view.busy || view.stepIndex === last;
+  $("replay-last").disabled = view.busy || view.stepIndex === last;
+  $("replay-next").disabled = view.stepIndex === last && !view.busy;
 }
 
 function showBattleHp({ you, youMax, bot, botMax }) {

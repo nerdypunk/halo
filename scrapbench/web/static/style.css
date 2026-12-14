@@ -26,7 +26,8 @@ h2 {
 .small { font-size: 0.85em; }
 
 /* The 3D stage fills the middle column; the side columns sit beside it, never over it. */
-.stage { position: absolute; inset: 0; }
+/* Its own layer, so no 3D label ever draws over a panel or a button */
+.stage { position: absolute; inset: 0; z-index: 0; isolation: isolate; }
 .stage canvas { display: block; }
 .scene-labels { position: absolute; inset: 0; pointer-events: none; }
 .stage.glitch { animation: glitch 0.35s steps(2) 1; }
@@ -151,7 +152,7 @@ label { display: flex; flex-direction: column; gap: 2px; color: var(--theme-text
 .status b { font-weight: normal; color: var(--theme-line); margin-left: 4px; }
 .mode { color: var(--theme-text-dim); max-width: 32ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .topbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; margin-left: auto; }
-#log-select { max-width: 300px; height: 30px; }
+#log-select { width: 300px; max-width: 28vw; min-width: 160px; flex: none; height: 30px; }
 #seed { height: 30px; }
 
 /* The shell: your yard on the left, the game in the middle, the log on the right */

@@ -312,6 +312,7 @@ export class ScrapScene {
     this.flickers = [];
     this.ambient = [];
     this.tweens = [];
+    this.hurrying = false;
     this.shake = { until: 0, strength: 0 };
     this.clock = new THREE.Clock();
 
@@ -500,6 +501,7 @@ export class ScrapScene {
   // ---------- Animating a turn ----------
 
   async play(prev, next) {
+    this.hurrying = false;
     const turn = next.history[next.history.length - 1];
     if (!prev || !turn || next.history.length !== prev.history.length + 1) {
       this.show(next);
@@ -799,8 +801,17 @@ export class ScrapScene {
     });
   }
 
+  /** Jumps the running animation and the rest of this move's animations to their end. */
+  hurry() {
+    this.hurrying = true;
+    for (const tween of this.tweens.splice(0)) {
+      tween.update(1);
+      tween.resolve();
+    }
+  }
+
   tween(seconds, update) {
-    if (seconds <= 0) {
+    if (seconds <= 0 || this.hurrying) {
       update(1);
       return Promise.resolve();
     }
