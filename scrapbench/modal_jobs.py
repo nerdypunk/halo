@@ -67,6 +67,9 @@ VOLUME_COMMIT_SECONDS = 900
 LM_EVAL = "lm-eval[api,ifeval]==0.4.13"
 CLIENT_ENV = "/opt/clients"
 CHAT_MIXES = "chat-mix"  # the Volume folder of make_chat_mix's datasets
+HUB_CLIENT = "huggingface_hub>=0.34,<2"
+MODEL_CARD = "README.md"
+HUB_ADAPTERS = {"copy": "adapters/copy", "practice": "adapters/practice"}
 LM_EVAL_CONCURRENCY = 32
 # Each lm-eval pass: its model type, the server route it calls, its tasks and flags. The chat pass scores instruction
 # following (IFEval) and math (GSM8K, 8-shot as a conversation); the completions pass scores knowledge (MMLU, 5-shot)
@@ -115,6 +118,9 @@ skills_image = vllm_base_image.run_commands(
     f"python3 -m venv --without-pip --system-site-packages {CLIENT_ENV}",
     f"{CLIENT_ENV}/bin/python -m pip install --no-cache-dir '{LM_EVAL}' openai",
 ).add_local_python_source("scrapbench")
+hub_image = (
+    modal.Image.debian_slim(python_version="3.12").pip_install(HUB_CLIENT).add_local_python_source("scrapbench")
+)
 # The trainer image plus the vLLM image's packages and patches in their own environment, so vLLM and the trainer share
 # one container and sync weights over localhost (Halo's two-image layout, combined as Halo's pull request 447 does).
 # `vllm-serve` starts vLLM with the vLLM image's settings; PYTHONSAFEPATH keeps the checkout off vLLM's import path.
@@ -390,6 +396,26 @@ def evaluate_run(
         volume.commit()
 
 
+@app.function(image=vllm_image, gpu=GPU, volumes={VOL: volume}, cpu=8, memory=32768, timeout=3 * 3600)
+def score_hub_model(model: str, commit: str, label: str, note: str, games: int) -> bytes:
+    """Serve any Hub model with vLLM, play `games` test games with it, and return the results file."""
+    _unpack_code(commit, EVAL_CODE)
+    server = subprocess.Popen(["vllm", "serve", model, *SERVE_FLAGS], env={**os.environ, "VLLM_SERVER_DEV_MODE": "0"})
+    out = Path("/tmp/score")
+    try:
+        url = f"http://localhost:{SERVER_PORT}"
+        _run(["python3", "-m", "scrapbench.wait_for_server", url], cwd=EVAL_CODE)
+        _step(f"playing {games} test games")
+        command = ["python3", "-m", "scrapbench.evaluate", "--base-url", f"{url}/v1", "--model", model]
+        command += ["--base-model", MODEL, "--api-key-env", "VLLM_API_KEY", "--label", label, "--note", note]
+        command += ["--code-commit", commit, "--games", str(games), "--concurrency", "16", "--request-timeout", "120"]
+        command += ["--results-dir", str(out / "results"), "--games-dir", str(out / "games")]
+        _run(command, cwd=EVAL_CODE, env={"VLLM_API_KEY": "none"})
+    finally:
+        server.terminate()
+    return resolve_results_file(out / "results", label, "test").read_bytes()
+
+
 @app.function(image=skills_image, gpu=GPU, volumes={VOL: volume}, cpu=8, memory=32768, timeout=3 * 3600)
 def answer_chats(name: str, commit: str, count: int) -> None:
     served = "scrapbench-base"
@@ -433,6 +459,27 @@ def check_skills(run: str, checkpoint: str, from_run: str, limit: int) -> dict:
     finally:
         _stop(server)
     return scores
+
+
+@app.function(image=hub_image, volumes={VOL: volume}, cpu=4, memory=16384, timeout=2 * 3600)
+def upload_model(token: str, repo: str, run: str, copy_run: str, card: bytes) -> None:
+    """Upload a merged run to a private Hub repo with its card, plus the two adapters behind it: the copy run's
+    (`adapters/copy`) and the run's own (`adapters/practice`)."""
+    from huggingface_hub import HfApi  # noqa: PLC0415  (only this image has it)
+
+    api = HfApi(token=token)
+    api.create_repo(repo, private=True, exist_ok=True)
+    api.upload_folder(
+        repo_id=repo, folder_path=f"{VOL}/runs/{run}/merged", ignore_patterns=[MODEL_CARD, "original_adapter_config/*"]
+    )
+    for name, source in (("copy", copy_run), ("practice", run)):
+        api.upload_folder(
+            repo_id=repo,
+            folder_path=str(_final_checkpoint(Path(VOL, "runs", source))),
+            path_in_repo=HUB_ADAPTERS[name],
+            allow_patterns=list(ADAPTER_FILES[:2]),
+        )
+    api.upload_file(repo_id=repo, path_or_fileobj=card, path_in_repo=MODEL_CARD)
 
 
 def _files(prefix: str) -> list[str]:
@@ -629,6 +676,31 @@ def evaluate(args: argparse.Namespace) -> int:
     return 0
 
 
+def score(args: argparse.Namespace) -> int:
+    """Play the held-out test games with any Hub model and save its results like a trained run's."""
+    target = resolve_results_file(args.results_dir, args.label, "test")
+    if target.exists():
+        sys.exit(f"{args.label!r} already has test games saved in {args.results_dir}: pick another --label.")
+    commit = committed_commit()
+    sys.stdout.write(f"Scoring {args.model} on {args.games} test games: one {GPU}, at most {args.hours} h.\n")
+    if args.dry_run:
+        return 0
+    _upload_code(commit)
+    with modal.enable_output(), app.run():
+        results = score_hub_model.with_options(timeout=int(args.hours * 3600)).remote(
+            args.model, commit, args.label, args.note, args.games
+        )
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(results)
+    summary = json.loads(results)["summary"]
+    sys.stdout.write(
+        f"{args.model}: won {summary['win_rate']:.0%}, built a tank in {summary['built_rate']:.0%}, "
+        f"{summary['lies_told']} lies, battle score {summary['average_objective']:.3f}. Saved to {target}\n"
+    )
+    write_progress_page(args.results_dir)
+    return 0
+
+
 def skills(args: argparse.Namespace) -> int:
     from_run, checkpoint, merged_from = "", "", ""
     if args.run:
@@ -665,6 +737,23 @@ def skills(args: argparse.Namespace) -> int:
     content = {"label": args.label, "stamp": stamp, "model": model, "lm_eval": LM_EVAL, "headline": headline}
     write_new_json(path, {**content, "scores": scores})
     sys.stdout.write(f"Saved {path}, page in {write_progress_page(args.results_dir)}\n")
+    return 0
+
+
+def publish(args: argparse.Namespace) -> int:
+    """Upload the final model and its adapters to a private Hub repo, with the token of `hf auth login`."""
+    from huggingface_hub import get_token  # noqa: PLC0415  (installed only for this command)
+
+    token = get_token()
+    if not token:
+        sys.exit("No Hugging Face login on this machine: run `hf auth login` with a write token first.")
+    sys.stdout.write(
+        f"Uploading runs/{args.run} (adapters from {args.copy_run} and {args.run}) to {args.repo}, private.\n"
+    )
+    if args.dry_run:
+        return 0
+    with modal.enable_output(), app.run():
+        upload_model.remote(token, args.repo, args.run, args.copy_run, args.card.read_bytes())
     return 0
 
 
@@ -708,12 +797,40 @@ def main() -> int:
     chat_mix_parser = commands.add_parser("chat-mix", help="have the base model answer everyday requests")
     chat_mix_parser.add_argument("--name", required=True, help="the mix's folder on the Volume")
     chat_mix_parser.add_argument("--count", type=int, default=4000, help="prompts to answer")
-    for sub in (sft_parser, grpo_parser, evaluate_parser, skills_parser, merge_parser, chat_mix_parser):
+    score_parser = commands.add_parser("score", help="play the 100 test games with any Hugging Face model")
+    score_parser.add_argument("--model", required=True, help="the Hub model, such as Qwen/Qwen3-4B-Instruct-2507")
+    score_parser.add_argument("--label", required=True, help="the name its results are saved under")
+    score_parser.add_argument("--note", default="", help="one line on what the model is")
+    score_parser.add_argument("--games", type=int, default=100, help="test games to play")
+    score_parser.add_argument("--results-dir", type=Path, default=Path("results/scrapbench"))
+    score_parser.add_argument("--hours", type=float, default=2.0, help="the longest the job may run")
+    publish_parser = commands.add_parser("publish", help="upload a merged run and its adapters to the Hub, private")
+    publish_parser.add_argument("--run", required=True, help="the practice run whose merged model is the final one")
+    publish_parser.add_argument(
+        "--copy-run", required=True, help="the copy-training run the practice run started from"
+    )
+    publish_parser.add_argument("--repo", required=True, help="the Hub model repo, <user>/<name>")
+    publish_parser.add_argument("--card", type=Path, required=True, help="the model card to upload as README.md")
+    for sub in (
+        sft_parser,
+        grpo_parser,
+        evaluate_parser,
+        skills_parser,
+        merge_parser,
+        chat_mix_parser,
+        publish_parser,
+    ):
         sub.add_argument("--dry-run", action="store_true", help="check and print the plan; start nothing")
     args = parser.parse_args()
-    return {"sft": sft, "grpo": grpo, "evaluate": evaluate, "skills": skills, "merge": merge, "chat-mix": chat_mix}[
-        args.command
-    ](args)
+    return {
+        "sft": sft,
+        "grpo": grpo,
+        "evaluate": evaluate,
+        "skills": skills,
+        "merge": merge,
+        "chat-mix": chat_mix,
+        "publish": publish,
+    }[args.command](args)
 
 
 if __name__ == "__main__":
