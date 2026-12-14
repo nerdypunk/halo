@@ -61,8 +61,11 @@ function store(key, value) {
 const STATIC_SITE = document.documentElement.dataset.site === "static";
 document.body.classList.toggle("static-site", STATIC_SITE);
 
+// Hosts often keep /api for their own routes, so the files live under data/.
 function staticPath(path) {
-  return path === "/api/logs" ? "api/logs/index.json" : path.slice(1);
+  if (path === "/api/logs") return "data/logs/index.json";
+  if (path === "/api/rules") return "data/rules.json";
+  return path.replace(/^\/api\//, "data/");
 }
 
 async function api(path, options = {}) {

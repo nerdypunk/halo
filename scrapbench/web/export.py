@@ -38,11 +38,11 @@ def export_site(games_dir: Path, players: list[str], split: str, out: Path) -> i
     shutil.copytree(STATIC_DIR, out / "static")
     page = (STATIC_DIR / "index.html").read_text()
     (out / "index.html").write_text(page.replace(STATIC_MARK, '<html lang="en" data-site="static">', 1))
-    keep("/api/rules", out / "api" / "rules")
-    keep("/api/logs", out / "api" / "logs" / "index.json")
+    keep("/api/rules", out / "data" / "rules.json")
+    keep("/api/logs", out / "data" / "logs" / "index.json")
     names = sorted(path.name for path in chosen.glob("*.json"))
     for name in names:
-        keep(f"/api/logs/{name}", out / "api" / "logs" / name)
+        keep(f"/api/logs/{name}", out / "data" / "logs" / name)
     shutil.rmtree(chosen)
     return len(names)
 
