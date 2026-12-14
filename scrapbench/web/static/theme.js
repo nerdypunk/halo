@@ -5,9 +5,9 @@ const PALETTE = "lime"; // "lime", "green" or "amber"
 
 const PALETTES = {
   lime: {
-    background: "#041a02",
+    background: "#050a02",
     line: "#8fd23a",       // town, stalls, HUD frames
-    lineDim: "#2f6a0a",    // ground grid, ghost parts
+    lineDim: "#1c4606",    // ground grid, ghost parts
     text: "#9cdc3a",
     textDim: "#5c9a28",
     good: "#8fd23a",       // solid lines
