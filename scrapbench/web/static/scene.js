@@ -20,6 +20,9 @@ const BAY = new THREE.Vector3(4.2, 0, 4.4);
 const ARENA = { you: new THREE.Vector3(-3.6, 0, 0.4), bot: new THREE.Vector3(3.6, 0, 0.4) };
 const TOWN_VIEW = { position: new THREE.Vector3(0, 12.5, 13.5), target: new THREE.Vector3(0, 0, -0.2) };
 const ARENA_VIEW = { position: new THREE.Vector3(0, 6.5, 10.5), target: new THREE.Vector3(0, 0.6, 0.4) };
+// The town is framed for this width-to-height shape; a narrower view widens the lens so the whole town still fits.
+const CAMERA_FOV = 42;
+const FRAMED_ASPECT = 1.5;
 
 // ---------- Lines and materials ----------
 
@@ -201,7 +204,7 @@ export class ScrapScene {
 
     this.scene = new THREE.Scene();
     this.scene.fog = new THREE.Fog(C.background, 20, 42);
-    this.camera = new THREE.PerspectiveCamera(42, 1, 0.1, 100);
+    this.camera = new THREE.PerspectiveCamera(CAMERA_FOV, 1, 0.1, 100);
     this.cameraTarget = TOWN_VIEW.target.clone();
     this.camera.position.copy(TOWN_VIEW.position);
 
@@ -224,6 +227,9 @@ export class ScrapScene {
     const { clientWidth: width, clientHeight: height } = this.container;
     if (!width || !height) return;
     this.camera.aspect = width / height;
+    const halfHeight = Math.tan(THREE.MathUtils.degToRad(CAMERA_FOV / 2));
+    const fitted = halfHeight * Math.max(1, FRAMED_ASPECT / this.camera.aspect);
+    this.camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(fitted));
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
     this.composer.setSize(width, height);

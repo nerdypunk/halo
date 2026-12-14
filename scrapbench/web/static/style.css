@@ -6,6 +6,8 @@ html, body { height: 100%; }
 body {
   margin: 0;
   overflow: hidden;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
   background: var(--theme-background, #000);
   color: var(--theme-text);
   font-family: var(--theme-font);
@@ -15,12 +17,16 @@ body {
 }
 [hidden] { display: none !important; }
 h1, h2, p { margin: 0; }
-h2 { font-size: 1em; font-weight: normal; margin: 10px 0 4px; color: var(--theme-line); }
+h2 {
+  font-size: 0.85em; font-weight: normal; letter-spacing: 0.18em;
+  margin: 18px 0 8px; padding-bottom: 4px; color: var(--theme-text-dim);
+  border-bottom: 1px solid var(--theme-line-dim);
+}
 .dim { color: var(--theme-text-dim); }
 .small { font-size: 0.85em; }
 
-/* The 3D stage fills the window; everything else floats over it. */
-.stage { position: fixed; inset: 0; }
+/* The 3D stage fills the middle column; the side columns sit beside it, never over it. */
+.stage { position: absolute; inset: 0; }
 .stage canvas { display: block; }
 .scene-labels { position: absolute; inset: 0; pointer-events: none; }
 .stage.glitch { animation: glitch 0.35s steps(2) 1; }
@@ -57,8 +63,8 @@ h2 { font-size: 1em; font-weight: normal; margin: 10px 0 4px; color: var(--theme
 .panel {
   background: var(--theme-panel);
   border: 1px solid var(--theme-line);
-  box-shadow: 0 0 10px var(--theme-glow), inset 0 0 12px rgba(0, 0, 0, 0.6);
-  padding: 10px 12px;
+  box-shadow: 0 0 18px var(--theme-glow);
+  padding: 16px 18px;
   z-index: 10;
 }
 
@@ -68,10 +74,12 @@ h2 { font-size: 1em; font-weight: normal; margin: 10px 0 4px; color: var(--theme
   color: var(--theme-text);
   background: transparent;
   border: 1px solid var(--theme-line);
-  padding: 2px 8px;
+  height: 30px;
+  padding: 0 10px;
   text-shadow: inherit;
 }
-.button { cursor: pointer; text-transform: uppercase; text-decoration: none; }
+.button { cursor: pointer; text-transform: uppercase; text-decoration: none; display: inline-flex; align-items: center; white-space: nowrap; }
+:focus-visible { outline: 1px dashed var(--theme-line); outline-offset: 2px; }
 .button:hover:not(:disabled), .button:focus-visible { background: var(--theme-line); color: var(--theme-background); text-shadow: none; }
 .button.primary { border-width: 2px; }
 .button:disabled { opacity: 0.35; cursor: not-allowed; }
@@ -82,68 +90,115 @@ label { display: flex; flex-direction: column; gap: 2px; color: var(--theme-text
 .inline-form { display: flex; align-items: center; gap: 6px; }
 .inline-form label, .toggle { flex-direction: row; align-items: center; gap: 6px; cursor: pointer; }
 
-/* Top bar */
-.hud-top {
-  position: fixed; top: 0; left: 0; right: 0; z-index: 20;
-  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px;
-  padding: 8px 14px;
-  background: linear-gradient(var(--theme-panel), transparent);
+/* Top bar: one row above the game, never over it */
+.topbar {
+  position: relative; z-index: 20;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px;
+  padding: 10px 18px;
+  background: var(--theme-panel);
+  border-bottom: 1px solid var(--theme-line-dim);
 }
-.brand { font-size: 1.6em; font-weight: normal; letter-spacing: 0.25em; color: var(--theme-line); margin-right: auto; }
-.status { display: flex; gap: 18px; }
-.status b { font-weight: normal; color: var(--theme-line); }
-.mode { color: var(--theme-text-dim); }
+.brand { font-size: 1.6em; font-weight: normal; letter-spacing: 0.3em; color: var(--theme-line); }
+.status { display: flex; gap: 20px; }
+.stat { color: var(--theme-text-dim); }
+.status b { font-weight: normal; color: var(--theme-line); margin-left: 4px; }
+.mode { color: var(--theme-text-dim); max-width: 32ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.topbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; margin-left: auto; }
+#log-select { max-width: 300px; height: 30px; }
+#seed { height: 30px; }
+
+/* The shell: your yard on the left, the game in the middle, the log on the right */
+.shell { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; min-height: 0; }
+.viewport { grid-column: 2; position: relative; overflow: hidden; min-width: 0; container-type: size; }
+/* A small view drops the traders' long descriptions so their names stay readable. */
+@container (max-width: 980px) { .stall-about { display: none; } }
+.hud-left { grid-column: 1; }
+.hud-right { grid-column: 3; }
 
 .banner {
-  position: fixed; top: 56px; left: 50%; transform: translateX(-50%); z-index: 30;
+  position: absolute; top: 14px; left: 50%; transform: translateX(-50%); z-index: 30;
   padding: 6px 14px; border: 1px solid var(--theme-alert); color: var(--theme-alert); background: var(--theme-panel);
 }
 
-.intro { position: fixed; top: 38%; left: 50%; transform: translate(-50%, -50%); width: min(520px, 92vw); display: grid; gap: 10px; }
+.intro { position: absolute; top: 56%; left: 50%; transform: translate(-50%, -50%); width: min(520px, 90%); display: grid; gap: 12px; }
 .intro-title { color: var(--theme-line); font-size: 1.3em; }
-.continue-box { display: grid; gap: 6px; padding: 8px; border: 1px dashed var(--theme-line); }
+.continue-box { display: grid; gap: 8px; padding: 10px; border: 1px dashed var(--theme-line); }
 
-/* Side panels */
-.hud-left, .hud-right { position: fixed; top: 64px; bottom: 88px; overflow-y: auto; }
-.hud-left { left: 12px; width: 300px; }
-.hud-right { right: 12px; width: 330px; }
+/* Side columns: solid, scrolling on their own, foldable to a thin rail */
+.sidebar {
+  position: relative; z-index: 15;
+  background: var(--theme-panel);
+  overflow-y: auto; overscroll-behavior: contain;
+  scrollbar-width: thin; scrollbar-color: var(--theme-line-dim) transparent;
+}
+.hud-left { width: 270px; border-right: 1px solid var(--theme-line-dim); }
+.hud-right { width: 310px; border-left: 1px solid var(--theme-line-dim); }
+.sidebar-body { padding: 14px 18px 24px; }
+.sidebar-head {
+  display: flex; justify-content: space-between; align-items: center;
+  color: var(--theme-line); font-size: 1.1em; letter-spacing: 0.12em;
+}
+.sidebar-head + h2 { margin-top: 10px; }
+.fold, .rail {
+  font: inherit; color: var(--theme-text-dim); background: transparent; border: 1px solid transparent;
+  cursor: pointer; text-shadow: inherit;
+}
+.fold { width: 28px; height: 28px; font-size: 1.3em; line-height: 1; }
+.fold:hover, .rail:hover { color: var(--theme-line); border-color: var(--theme-line-dim); }
+.rail { display: none; }
+.sidebar.folded { width: 38px; overflow: hidden; }
+.sidebar.folded .sidebar-body { display: none; }
+.sidebar.folded .rail {
+  display: block; width: 100%; height: 100%; padding: 16px 0;
+  writing-mode: vertical-rl; text-orientation: mixed; letter-spacing: 0.25em; text-align: start;
+}
 .inventory, .recipe { list-style: none; margin: 0; padding: 0; }
-.inventory li { cursor: pointer; padding: 1px 4px; }
+.inventory li, .recipe li { padding: 2px 6px; }
+.inventory li { cursor: pointer; }
 .inventory li:hover, .inventory li.selected { background: var(--theme-line); color: var(--theme-background); text-shadow: none; }
 .good { color: var(--theme-good); }
 .worn { color: var(--theme-worn); }
 .broken { color: var(--theme-broken); animation: broken-blink 0.6s steps(2) infinite; }
 @keyframes broken-blink { 50% { opacity: 0.45; } }
 .recipe li.missing { color: var(--theme-text-dim); }
-.swap-form, .actions { display: flex; gap: 6px; margin-top: 6px; }
+.swap-form, .actions { display: flex; gap: 8px; margin-top: 10px; }
+.actions .button { flex: 1; justify-content: center; }
 .swap-form select { flex: 1; }
 .tabs { display: flex; gap: 4px; margin-bottom: 6px; }
-.tab { flex: 1; font: inherit; color: var(--theme-text-dim); background: transparent; border: 1px solid var(--theme-text-dim); cursor: pointer; }
+.tab { flex: 1; height: 30px; font: inherit; color: var(--theme-text-dim); background: transparent; border: 1px solid var(--theme-text-dim); cursor: pointer; }
 .tab.active { color: var(--theme-background); background: var(--theme-line); border-color: var(--theme-line); text-shadow: none; }
-.offer-form { display: grid; gap: 6px; }
+.offer-form { display: grid; gap: 10px; }
+.offer-form > .button { justify-content: center; }
+.offer-form select, .offer-form input[type="number"], .offer-form input[type="text"] { height: 30px; width: 100%; }
 .conditions { display: flex; gap: 10px; margin: 0; padding: 4px 8px; border: 1px solid var(--theme-text-dim); }
 .conditions legend { color: var(--theme-text-dim); }
 .conditions label { flex-direction: row; align-items: center; color: var(--theme-text); }
 
-.log { margin: 0; padding-left: 2.2em; display: grid; gap: 6px; }
+.log { margin: 10px 0 0; padding-left: 2.2em; display: grid; gap: 12px; }
+.log li { line-height: 1.2; }
+.log li::marker { color: var(--theme-text-dim); }
 .log-move { color: var(--theme-line); }
 .log-message { white-space: pre-line; color: var(--theme-text-dim); }
 .log li.error .log-message { color: var(--theme-alert); }
-.log li.current { outline: 1px dashed var(--theme-line); }
+.log li.current { outline: 1px dashed var(--theme-line); outline-offset: 4px; }
 .log-explain { color: var(--theme-explain); }
 body:not(.explaining) .log-explain { display: none; }
 .log-note { color: var(--theme-text); font-style: italic; }
 
 /* Bottom bar: explain line, battle health, replay controls */
 .hud-bottom {
-  position: fixed; left: 330px; right: 360px; bottom: 12px; z-index: 20;
-  display: grid; gap: 6px; justify-items: center;
+  position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 20;
+  width: min(680px, calc(100% - 32px));
+  display: grid; gap: 10px; justify-items: center;
 }
-.explain-latest { padding: 4px 10px; color: var(--theme-explain); background: var(--theme-panel); border: 1px solid var(--theme-explain); }
+.explain-latest { max-width: 100%; padding: 6px 12px; color: var(--theme-explain); background: var(--theme-panel); border: 1px solid var(--theme-explain); }
 .explain-latest::before { content: "> "; }
-.replay-controls { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px; }
+.replay-controls {
+  display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px;
+  padding: 8px; background: var(--theme-panel); border: 1px solid var(--theme-line-dim);
+}
 .replay-step { padding: 0 8px; }
-.battle-hud { display: grid; grid-template-columns: auto 1fr auto auto 1fr auto; gap: 8px; align-items: center; width: 100%; }
+.battle-hud { padding: 8px 12px; background: var(--theme-panel); border: 1px solid var(--theme-line-dim); display: grid; grid-template-columns: auto 1fr auto auto 1fr auto; gap: 8px; align-items: center; width: 100%; }
 .who.you { color: var(--theme-you); }
 .who.bot { color: var(--theme-bot); }
 .bar { height: 12px; border: 1px solid var(--theme-line); }
@@ -151,7 +206,7 @@ body:not(.explaining) .log-explain { display: none; }
 #bot-bar { background: var(--theme-bot); }
 
 /* Result */
-.result { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(440px, 92vw); z-index: 40; }
+.result { position: absolute; top: 46%; left: 50%; transform: translate(-50%, -50%); width: min(440px, 92vw); z-index: 40; }
 .result h2 { font-size: 1.6em; margin-top: 0; }
 .result.won h2 { color: var(--theme-good); }
 .result.lost h2 { color: var(--theme-alert); }
@@ -163,18 +218,20 @@ body:not(.explaining) .log-explain { display: none; }
 .battle-log { font-size: 0.85em; padding-left: 1.5em; }
 
 /* Rules */
-.rules { position: fixed; right: 12px; bottom: 12px; z-index: 25; max-width: min(640px, 92vw); padding: 4px 10px; }
+.rules { position: absolute; right: 14px; top: 14px; z-index: 25; max-width: min(560px, calc(100% - 28px)); padding: 6px 12px; }
 .rules summary { cursor: pointer; }
 .rules pre { font: inherit; font-size: 0.85em; white-space: pre-wrap; max-height: 60vh; overflow: auto; }
 
 /* Hidden while replaying: everything that makes a move */
 body.replaying .play-only { display: none; }
 
-/* Narrow windows: the town on top, the panels below it */
+/* Narrow windows: the game on top, your yard and the log below it */
 @media (max-width: 1000px) {
-  body { overflow: auto; }
-  .stage { position: relative; height: 62vh; }
-  .hud-top { position: sticky; }
-  .hud-left, .hud-right, .hud-bottom { position: static; width: auto; margin: 8px 12px; }
-  .intro { top: 30vh; }
+  body { display: block; overflow: auto; height: auto; }
+  .topbar { position: sticky; top: 0; }
+  .shell { display: flex; flex-direction: column; }
+  .viewport { order: -1; height: 62vh; flex: none; }
+  .sidebar, .sidebar.folded { width: auto; overflow: visible; border: 0; border-top: 1px solid var(--theme-line-dim); }
+  .sidebar .rail, .sidebar.folded .rail, .fold { display: none; }
+  .sidebar.folded .sidebar-body { display: block; }
 }

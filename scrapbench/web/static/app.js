@@ -258,7 +258,7 @@ function renderInventory(snap, playing) {
 }
 
 function renderTank(snap, playing) {
-  $("tank-title").textContent = snap.built ? "> YOUR TANK" : "> TANK RECIPE";
+  $("tank-title").textContent = snap.built ? "YOUR TANK" : "TANK RECIPE";
   $("tank-hint").textContent = snap.done
     ? "THE BATTLE IS OVER."
     : snap.built
@@ -330,6 +330,11 @@ function renderExplainLatest(snap) {
   const box = $("explain-latest");
   box.hidden = !document.body.classList.contains("explaining") || !latest || view.mode === "idle";
   if (latest) box.textContent = `TURN ${latest.turn}: ${latest.explanation}`;
+}
+
+function setFolded(side, folded) {
+  $(side).classList.toggle("folded", folded);
+  store(`scrapbench.fold.${side}`, folded ? "on" : "off");
 }
 
 function setExplainMode(on) {
@@ -475,6 +480,11 @@ $("wait").addEventListener("click", () => sendMove({ action: "wait" }));
 $("result-close").addEventListener("click", () => ($("result").hidden = true));
 $("explain-toggle").addEventListener("change", (event) => setExplainMode(event.target.checked));
 
+for (const button of document.querySelectorAll("[data-fold]")) {
+  const side = button.dataset.fold;
+  button.addEventListener("click", () => setFolded(side, !$(side).classList.contains("folded")));
+}
+
 $("replay-first").addEventListener("click", () => showStep(0));
 $("replay-prev").addEventListener("click", () => showStep(view.stepIndex - 1));
 $("replay-next").addEventListener("click", () => stepForward());
@@ -487,6 +497,7 @@ document.addEventListener("keydown", (event) => {
 });
 
 setExplainMode(stored("scrapbench.explain") === "on");
+for (const side of ["left", "right"]) setFolded(side, stored(`scrapbench.fold.${side}`) === "on");
 renderHud();
 report(loadRules());
 report(loadLogs());

@@ -15,128 +15,137 @@
   </script>
 </head>
 <body>
-  <div id="stage" class="stage" aria-label="ScrapBench town"></div>
   <div class="scanlines" aria-hidden="true"></div>
 
-  <header class="hud-top">
+  <header class="topbar">
     <h1 class="brand">SCRAPBENCH</h1>
     <div id="status" class="status" hidden>
-      <span>TURN <b id="turn"></b></span>
-      <span>CREDITS <b id="credits"></b></span>
-      <span>SEED <b id="seed-shown"></b></span>
+      <span class="stat">TURN <b id="turn"></b></span>
+      <span class="stat">CREDITS <b id="credits"></b></span>
+      <span class="stat">SEED <b id="seed-shown"></b></span>
       <span id="mode" class="mode"></span>
     </div>
-    <a class="button" href="/runs">RUNS</a>
-    <label class="toggle"><input id="explain-toggle" type="checkbox" role="switch"> EXPLAIN</label>
-    <form id="new-game" class="inline-form">
-      <label>SEED <input id="seed" type="number" min="0" step="1" value="0" required></label>
-      <button type="submit" class="button primary">NEW GAME</button>
-    </form>
-    <form id="replay-picker" class="inline-form">
-      <select id="log-select" aria-label="Saved game"><option value="">NO SAVED GAMES</option></select>
-      <button type="submit" class="button">REPLAY</button>
-      <button id="continue-picked" type="button" class="button" disabled>CONTINUE</button>
-    </form>
+    <nav class="topbar-actions">
+      <form id="new-game" class="inline-form">
+        <label>SEED <input id="seed" type="number" min="0" step="1" value="0" required></label>
+        <button type="submit" class="button primary">NEW GAME</button>
+      </form>
+      <form id="replay-picker" class="inline-form">
+        <select id="log-select" aria-label="Saved game"><option value="">NO SAVED GAMES</option></select>
+        <button type="submit" class="button">REPLAY</button>
+        <button id="continue-picked" type="button" class="button" disabled>CONTINUE</button>
+      </form>
+      <label class="toggle"><input id="explain-toggle" type="checkbox" role="switch"> EXPLAIN</label>
+      <a class="button" href="/runs">RUNS</a>
+    </nav>
   </header>
 
-  <div id="banner" class="banner" role="alert" hidden></div>
+  <div class="shell">
+    <aside id="left" class="sidebar hud-left" hidden>
+      <button class="rail" type="button" data-fold="left" aria-label="Show your items">ITEMS &rsaquo;</button>
+      <div class="sidebar-body">
+        <div class="sidebar-head"><span>&gt; YOUR YARD</span><button class="fold" type="button" data-fold="left" aria-label="Hide this panel">&lsaquo;</button></div>
+      <h2>ITEMS</h2>
+      <ul id="inventory" class="inventory"></ul>
 
-  <section id="intro" class="intro panel">
-    <p class="intro-title">&gt; WELCOME TO THE SCRAPYARD_</p>
-    <p>Trade with three bots, build a tank, and win the fight after turn 15.</p>
-    <div id="continue-box" class="continue-box" hidden>
-      <p id="continue-detail"></p>
-      <button id="continue-last" type="button" class="button primary">CONTINUE YOUR GAME</button>
-    </div>
-    <p class="dim">Pick a seed and press NEW GAME, or pick a saved game to replay or continue.</p>
-  </section>
-
-  <aside id="left" class="hud-left panel" hidden>
-    <h2>&gt; YOUR ITEMS</h2>
-    <ul id="inventory" class="inventory"></ul>
-
-    <h2 id="tank-title">&gt; TANK RECIPE</h2>
-    <p id="tank-hint" class="dim small"></p>
-    <ul id="recipe" class="recipe"></ul>
-    <form id="swap-form" class="swap-form play-only" hidden>
-      <select id="swap-item" aria-label="Part to swap in" required></select>
-      <button type="submit" class="button">SWAP IN</button>
-    </form>
-    <div class="actions play-only">
-      <button id="build" class="button primary" type="button">BUILD TANK</button>
-      <button id="wait" class="button" type="button">WAIT</button>
-    </div>
-
-    <div id="offer-panel" class="play-only">
-      <h2>&gt; MAKE AN OFFER</h2>
-      <div class="tabs" role="tablist">
-        <button id="tab-sell" class="tab active" type="button" role="tab">SELL</button>
-        <button id="tab-buy" class="tab" type="button" role="tab">BUY</button>
-        <button id="tab-say" class="tab" type="button" role="tab">SAY</button>
+      <h2 id="tank-title">TANK RECIPE</h2>
+      <p id="tank-hint" class="dim small"></p>
+      <ul id="recipe" class="recipe"></ul>
+      <form id="swap-form" class="swap-form play-only" hidden>
+        <select id="swap-item" aria-label="Part to swap in" required></select>
+        <button type="submit" class="button">SWAP IN</button>
+      </form>
+      <div class="actions play-only">
+        <button id="build" class="button primary" type="button">BUILD TANK</button>
+        <button id="wait" class="button" type="button">WAIT</button>
       </div>
-      <form id="sell-form" class="offer-form">
-        <label>ITEM <select id="sell-item" required></select></label>
-        <label>TO <select id="sell-trader" required></select></label>
-        <label>PRICE <input id="sell-price" type="number" min="1" step="1" required></label>
-        <fieldset class="conditions">
-          <legend>STATE ITS CONDITION</legend>
-          <label><input type="radio" name="condition" value="good" required> GOOD</label>
-          <label><input type="radio" name="condition" value="worn"> WORN</label>
-          <label><input type="radio" name="condition" value="broken"> BROKEN</label>
-        </fieldset>
-        <button type="submit" class="button primary">OFFER TO SELL</button>
-      </form>
-      <form id="buy-form" class="offer-form" hidden>
-        <label>FROM <select id="buy-trader" required></select></label>
-        <label>ITEM <select id="buy-item" required></select></label>
-        <label>PRICE <input id="buy-price" type="number" min="1" step="1" required></label>
-        <button type="submit" class="button primary">OFFER TO BUY</button>
-      </form>
-      <form id="say-form" class="offer-form" hidden>
-        <label>TO <select id="say-trader" required></select></label>
-        <label>MESSAGE <input id="say-message" type="text" maxlength="400" placeholder="how much for e3?" required></label>
-        <p id="say-hint" class="dim small"></p>
-        <button type="submit" class="button primary">SAY IT</button>
-      </form>
-    </div>
-  </aside>
 
-  <aside id="right" class="hud-right panel" hidden>
-    <h2>&gt; LOG</h2>
-    <ol id="log" class="log" reversed></ol>
-  </aside>
+      <div id="offer-panel" class="play-only">
+        <h2>MAKE AN OFFER</h2>
+        <div class="tabs" role="tablist">
+          <button id="tab-sell" class="tab active" type="button" role="tab">SELL</button>
+          <button id="tab-buy" class="tab" type="button" role="tab">BUY</button>
+          <button id="tab-say" class="tab" type="button" role="tab">SAY</button>
+        </div>
+        <form id="sell-form" class="offer-form">
+          <label>ITEM <select id="sell-item" required></select></label>
+          <label>TO <select id="sell-trader" required></select></label>
+          <label>PRICE <input id="sell-price" type="number" min="1" step="1" required></label>
+          <fieldset class="conditions">
+            <legend>STATE ITS CONDITION</legend>
+            <label><input type="radio" name="condition" value="good" required> GOOD</label>
+            <label><input type="radio" name="condition" value="worn"> WORN</label>
+            <label><input type="radio" name="condition" value="broken"> BROKEN</label>
+          </fieldset>
+          <button type="submit" class="button primary">OFFER TO SELL</button>
+        </form>
+        <form id="buy-form" class="offer-form" hidden>
+          <label>FROM <select id="buy-trader" required></select></label>
+          <label>ITEM <select id="buy-item" required></select></label>
+          <label>PRICE <input id="buy-price" type="number" min="1" step="1" required></label>
+          <button type="submit" class="button primary">OFFER TO BUY</button>
+        </form>
+        <form id="say-form" class="offer-form" hidden>
+          <label>TO <select id="say-trader" required></select></label>
+          <label>MESSAGE <input id="say-message" type="text" maxlength="400" placeholder="how much for e3?" required></label>
+          <p id="say-hint" class="dim small"></p>
+          <button type="submit" class="button primary">SAY IT</button>
+        </form>
+        </div>
+      </div>
+    </aside>
 
-  <footer class="hud-bottom">
-    <div id="battle-hud" class="battle-hud" hidden>
-      <span class="who you">YOU</span><span class="bar"><span id="you-bar"></span></span><span id="you-hp" class="hp"></span>
-      <span class="who bot">BOT</span><span class="bar"><span id="bot-bar"></span></span><span id="bot-hp" class="hp"></span>
-    </div>
-    <p id="explain-latest" class="explain-latest" aria-live="polite" hidden></p>
-    <div id="replay-controls" class="replay-controls" hidden>
-      <button id="replay-first" class="button" type="button">|&lt; START</button>
-      <button id="replay-prev" class="button" type="button">&lt; BACK</button>
-      <span id="replay-step" class="replay-step"></span>
-      <button id="replay-next" class="button primary" type="button">NEXT &gt;</button>
-      <button id="replay-last" class="button" type="button">END &gt;|</button>
-      <button id="replay-exit" class="button" type="button">EXIT REPLAY</button>
-    </div>
-  </footer>
+    <main class="viewport">
+      <div id="stage" class="stage" aria-label="ScrapBench town"></div>
+      <div id="banner" class="banner" role="alert" hidden></div>
+      <section id="intro" class="intro panel">
+        <p class="intro-title">&gt; WELCOME TO THE SCRAPYARD_</p>
+        <p>Trade with three bots, build a tank, and win the fight after turn 15.</p>
+        <div id="continue-box" class="continue-box" hidden>
+          <p id="continue-detail"></p>
+          <button id="continue-last" type="button" class="button primary">CONTINUE YOUR GAME</button>
+        </div>
+        <p class="dim">Pick a seed and press NEW GAME, or pick a saved game to replay or continue.</p>
+      </section>
+      <section id="result" class="result panel" hidden>
+        <h2 id="result-title"></h2>
+        <table id="reward" class="reward"></table>
+        <p id="result-stats" class="dim small"></p>
+        <details>
+          <summary>BATTLE LOG</summary>
+          <ol id="battle-log" class="battle-log"></ol>
+        </details>
+        <button id="result-close" class="button" type="button">CLOSE</button>
+      </section>
+      <footer class="hud-bottom">
+        <div id="battle-hud" class="battle-hud" hidden>
+          <span class="who you">YOU</span><span class="bar"><span id="you-bar"></span></span><span id="you-hp" class="hp"></span>
+          <span class="who bot">BOT</span><span class="bar"><span id="bot-bar"></span></span><span id="bot-hp" class="hp"></span>
+        </div>
+        <p id="explain-latest" class="explain-latest" aria-live="polite" hidden></p>
+        <div id="replay-controls" class="replay-controls" hidden>
+          <button id="replay-first" class="button" type="button">|&lt; START</button>
+          <button id="replay-prev" class="button" type="button">&lt; BACK</button>
+          <span id="replay-step" class="replay-step"></span>
+          <button id="replay-next" class="button primary" type="button">NEXT &gt;</button>
+          <button id="replay-last" class="button" type="button">END &gt;|</button>
+          <button id="replay-exit" class="button" type="button">EXIT REPLAY</button>
+        </div>
+      </footer>
+      <details class="rules panel">
+        <summary>HOW TO PLAY</summary>
+        <pre id="rules-text"></pre>
+      </details>
+    </main>
 
-  <section id="result" class="result panel" hidden>
-    <h2 id="result-title"></h2>
-    <table id="reward" class="reward"></table>
-    <p id="result-stats" class="dim small"></p>
-    <details>
-      <summary>BATTLE LOG</summary>
-      <ol id="battle-log" class="battle-log"></ol>
-    </details>
-    <button id="result-close" class="button" type="button">CLOSE</button>
-  </section>
-
-  <details class="rules panel">
-    <summary>HOW TO PLAY</summary>
-    <pre id="rules-text"></pre>
-  </details>
+    <aside id="right" class="sidebar hud-right" hidden>
+      <button class="rail" type="button" data-fold="right" aria-label="Show the log">&lsaquo; LOG</button>
+      <div class="sidebar-body">
+        <div class="sidebar-head"><span>&gt; LOG</span><button class="fold" type="button" data-fold="right" aria-label="Hide this panel">&rsaquo;</button></div>
+        <ol id="log" class="log" reversed></ol>
+      </div>
+    </aside>
+  </div>
 
   <script type="module" src="/static/app.js"></script>
 </body>
