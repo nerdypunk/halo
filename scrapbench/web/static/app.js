@@ -65,6 +65,17 @@ function staticPath(path) {
   return path.replace(/^\/api\/logs\//, "data/games/");
 }
 
+/* The picture tears and resettles, as when the terminal switches channel */
+function screenGlitch() {
+  const tear = document.createElement("div");
+  tear.className = "crt-glitch";
+  tear.addEventListener("animationend", () => tear.remove());
+  document.body.append(tear);
+  document.body.classList.remove("sb-tearing");
+  void document.body.offsetWidth;
+  document.body.classList.add("sb-tearing");
+}
+
 async function api(path, options = {}) {
   const response = await fetch(STATIC_SITE ? staticPath(path) : path, {
     headers: { "Content-Type": "application/json" },
@@ -102,6 +113,7 @@ async function loadLogs() {
 // ---------- Playing ----------
 
 async function enterPlay(id, state) {
+  screenGlitch();
   view.mode = "play";
   view.gameId = id;
   view.snapshot = state;
@@ -176,6 +188,7 @@ function updateContinuePicked() {
 // ---------- Replaying ----------
 
 async function openReplay(name) {
+  screenGlitch();
   const data = await api(`/api/logs/${encodeURIComponent(name)}`);
   if (data.steps.length < 2) {
     showError("THIS GAME HAS NO MOVES YET, SO THERE IS NOTHING TO REPLAY. PRESS CONTINUE TO PLAY IT.");
@@ -215,6 +228,7 @@ async function stepForward() {
 }
 
 function exitReplay() {
+  screenGlitch();
   view.mode = "idle";
   view.snapshot = null;
   $("result").hidden = true;

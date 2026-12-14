@@ -7,6 +7,9 @@
   --bezel-top: 30px;
   --bezel-bottom: 52px;
   --screen-radius: 4.5% / 7%;
+  /* Margin inside the glass, so no panel reaches the tube's curved edge or corners */
+  --safe-x: 1.6vw;
+  --safe-y: 2.2vh;
   --phosphor: rgba(120, 220, 30, 0.85);
   /* Moulded dark plastic */
   --housing: #161a18;
@@ -19,15 +22,14 @@ html { background: #010601; scrollbar-width: none; overflow-x: clip; }
 body { overflow-x: clip; }
 html::-webkit-scrollbar { display: none; }
 body {
-  padding: calc(var(--bezel-top) - 5px) calc(var(--bezel-side) - 5px) calc(var(--bezel-bottom) - 5px);
-  /* Phosphor: a hot core, a soft bloom, and the red and blue beams landing a hair apart */
-  text-shadow:
-    0 0 1px rgba(214, 255, 150, 0.9),
-    0 0 5px var(--phosphor),
-    0 0 16px rgba(90, 190, 10, 0.55),
-    -0.7px 0 0.5px rgba(255, 40, 90, 0.38),
-    0.7px 0 0.5px rgba(40, 170, 255, 0.38);
-  animation: crt-converge 3.2s steps(1) infinite;
+  padding: calc(var(--bezel-top) + var(--safe-y)) calc(var(--bezel-side) + var(--safe-x))
+    calc(var(--bezel-bottom) + var(--safe-y));
+  /* Phosphor: a sharp core and a tight bloom, so small text stays legible */
+  text-shadow: 0 0 1px rgba(214, 255, 150, 0.55), 0 0 4px rgba(120, 220, 30, 0.45), 0 0 11px rgba(90, 190, 10, 0.22);
+}
+/* Large type carries the heavy bloom */
+h1, h2, .brand, .intro-title, .readout-cell b {
+  text-shadow: 0 0 1px rgba(214, 255, 150, 0.9), 0 0 6px var(--phosphor), 0 0 18px rgba(90, 190, 10, 0.55);
 }
 
 /* The glass: vignette falling into the tube's curved edge, and the screen's rounded corners cut from the housing */
@@ -128,16 +130,37 @@ body {
   75% { background-position: 0 0, 0 0, 0 0, 0 0, 0 0, -20px -10px; }
 }
 @keyframes crt-roll { from { transform: translateY(-18vh); } to { transform: translateY(100vh); } }
-/* The beams drift out of convergence for a moment now and then */
-@keyframes crt-converge {
-  0%, 90%, 100% {
-    text-shadow: 0 0 1px rgba(214, 255, 150, 0.9), 0 0 5px var(--phosphor), 0 0 16px rgba(90, 190, 10, 0.55),
-      -0.7px 0 0.5px rgba(255, 40, 90, 0.38), 0.7px 0 0.5px rgba(40, 170, 255, 0.38);
-  }
-  93% {
-    text-shadow: 0 0 1px rgba(214, 255, 150, 0.9), 0 0 5px var(--phosphor), 0 0 16px rgba(90, 190, 10, 0.55),
-      -1.6px 0 0.6px rgba(255, 40, 90, 0.45), 1.6px 0 0.6px rgba(40, 170, 255, 0.45);
-  }
+/* Signal glitch: on every page after the first and whenever a game starts, the picture tears and resettles */
+.crt-bezel::after, .crt-glitch {
+  content: ""; position: absolute; pointer-events: none; opacity: 0;
+  top: calc(var(--bezel-top) - 5px); left: calc(var(--bezel-side) - 5px);
+  right: calc(var(--bezel-side) - 5px); bottom: calc(var(--bezel-bottom) - 5px);
+  border-radius: var(--screen-radius);
+  background:
+    linear-gradient(to bottom, transparent 16%, rgba(214, 255, 150, 0.7) 16% 17%, transparent 17% 38%,
+      rgba(4, 26, 2, 0.97) 38% 46%, transparent 46% 61%, rgba(184, 243, 94, 0.45) 61% 62.5%, transparent 62.5% 77%,
+      rgba(4, 26, 2, 0.95) 77% 85%, transparent 85%),
+    repeating-linear-gradient(to bottom, rgba(140, 225, 60, 0.2) 0 2px, transparent 2px 5px);
+}
+.crt-glitch { position: fixed; z-index: 1003; top: var(--bezel-top); left: var(--bezel-side);
+  right: var(--bezel-side); bottom: var(--bezel-bottom); animation: sb-glitch 0.55s steps(1) forwards; }
+html.sb-booted .crt-bezel::after { animation: sb-glitch 0.55s steps(1) forwards; }
+html.sb-booted body, body.sb-tearing { animation: sb-split 0.55s steps(1); }
+@keyframes sb-glitch {
+  0% { opacity: 1; background-color: #041a02; transform: scaleY(0.03); }
+  10% { opacity: 1; background-color: rgba(4, 26, 2, 0.7); transform: translateX(-10px); background-position: 0 40px, 0 0; }
+  22% { opacity: 0.95; background-color: transparent; transform: translateX(12px) skewX(-7deg); background-position: 0 -70px, 0 2px; }
+  34% { opacity: 0.85; transform: translateX(-5px); background-position: 0 110px, 0 1px; }
+  48% { opacity: 0.6; transform: translateX(3px); background-position: 0 -30px, 0 3px; }
+  64% { opacity: 0.35; transform: none; background-position: 0 60px, 0 0; }
+  80% { opacity: 0.15; }
+  100% { opacity: 0; }
+}
+@keyframes sb-split {
+  0%, 22% { text-shadow: -5px 0 1px rgba(255, 40, 90, 0.8), 5px 0 1px rgba(40, 170, 255, 0.8), 0 0 6px var(--phosphor); }
+  34% { text-shadow: 4px 0 1px rgba(255, 40, 90, 0.7), -4px 0 1px rgba(40, 170, 255, 0.7), 0 0 6px var(--phosphor); }
+  48% { text-shadow: -2px 0 1px rgba(255, 40, 90, 0.5), 2px 0 1px rgba(40, 170, 255, 0.5), 0 0 5px var(--phosphor); }
+  64%, 100% { text-shadow: 0 0 1px rgba(214, 255, 150, 0.55), 0 0 4px rgba(120, 220, 30, 0.45), 0 0 11px rgba(90, 190, 10, 0.22); }
 }
 
 /* Power-on, once per visit: the beam draws a bright line, the raster opens out, the boot log types, then the page */
@@ -172,8 +195,6 @@ main > h1:first-child::after { content: ""; }
 @keyframes boot-out { 0% { opacity: 1; filter: brightness(1); } 30% { filter: brightness(2.2); } 100% { opacity: 0; visibility: hidden; } }
 @keyframes caret { 0%, 50% { opacity: 1; } 51%, 100% { opacity: 0; } }
 /* Mains hum: the picture breathes a hair, as a tube on a tired supply does */
-body > main { animation: hum 7s ease-in-out infinite; }
-@keyframes hum { 0%, 100% { transform: scale(1); } 48% { transform: scale(1); } 50% { transform: scale(1.0015, 0.999); } 52% { transform: scale(1); } }
 
 @media (max-width: 700px) {
   :root { --bezel-side: 12px; --bezel-top: 12px; --bezel-bottom: 30px; --screen-radius: 7% / 4%; }
@@ -185,7 +206,8 @@ body > main { animation: hum 7s ease-in-out infinite; }
   .crt-boot pre { font-size: 14px; left: 6%; }
 }
 @media (prefers-reduced-motion: reduce) {
-  body, .crt::before, .crt::after, .crt-roll, body > main { animation: none; }
+  body, .crt::before, .crt::after, .crt-roll, .crt-bezel::after, .crt-glitch { animation: none; }
+  .crt-glitch { display: none; }
   .crt-boot { display: none; }
 }
 

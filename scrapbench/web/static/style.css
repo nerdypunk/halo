@@ -302,3 +302,21 @@ body.replaying .play-only { display: none; }
   .sidebar .rail, .sidebar.folded .rail, .fold { display: none; }
   .sidebar.folded .sidebar-body { display: block; }
 }
+
+/* Tactical-display grid: graph paper over the 3D scene and a finer one inside the panels */
+.stage::after {
+  content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none;
+  background-image:
+    linear-gradient(rgba(143, 210, 58, 0.17) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(143, 210, 58, 0.17) 1px, transparent 1px),
+    linear-gradient(rgba(143, 210, 58, 0.07) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(143, 210, 58, 0.07) 1px, transparent 1px);
+  background-size: 120px 120px, 120px 120px, 24px 24px, 24px 24px;
+  background-position: center;
+}
+.panel {
+  background-image:
+    linear-gradient(rgba(143, 210, 58, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(143, 210, 58, 0.05) 1px, transparent 1px);
+  background-size: 16px 16px;
+}
