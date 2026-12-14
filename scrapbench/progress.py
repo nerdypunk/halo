@@ -49,8 +49,8 @@ TRAINING_KEYS = (
 )
 AVERAGE_WINDOW = 5
 STAMP_FORMAT = "%Y%m%d-%H%M%S"
-GOOD, MIDDLE, BAD, NEUTRAL, DIM, TEXT = "#b6ff3c", "#d8ff5c", "#ff3b3b", "#2a3a10", "#7a9e32", "#c4ff5a"
-HOT = "#e8ff9a"  # amber phosphor for the numbers that matter; never white
+GOOD, MIDDLE, BAD, NEUTRAL, DIM, TEXT = "#8fd23a", "#d8ff5c", "#ff3b3b", "#1c4a06", "#5c9a28", "#9cdc3a"
+HOT = "#b8f35e"  # amber phosphor for the numbers that matter; never white
 
 
 @dataclass(frozen=True)
@@ -549,12 +549,12 @@ def _table(runs: list[Run], picked: str | None) -> str:
 
 
 STYLE = f"""
-body {{ background:#050a02; color:{TEXT}; font-family: ui-monospace, Menlo, monospace; margin: 32px; max-width: 980px; }}
+body {{ background:#041a02; color:{TEXT}; font-family: ui-monospace, Menlo, monospace; margin: 32px; max-width: 980px; }}
 h1 {{ letter-spacing: 4px; margin-bottom: 4px; }} h2 {{ font-size: 18px; margin: 0 0 4px; }}
 p, .hint, .run-detail, .change {{ color:{DIM}; font-size: 13px; }} .change {{ display:block; margin-top:4px; }}
 .tiles {{ display:grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 12px; margin: 20px 0 32px; }}
 .tile {{ border:1px solid {DIM}; padding: 12px; }} .tile-title {{ font-size: 13px; }}
-.tile-value {{ font-size: 34px; color:{HOT}; margin-top: 6px; text-shadow: 0 0 1px currentColor, 0 0 12px rgba(200,255,90,.6); }}
+.tile-value {{ font-size: 34px; color:{HOT}; margin-top: 6px; text-shadow: 0 0 1px currentColor, 0 0 12px rgba(140,225,40,.6); }}
 .chart {{ border-top: 1px solid {NEUTRAL}; padding: 18px 0; }}
 svg {{ width: 100%; height: auto; }} svg text {{ font-family: ui-monospace, Menlo, monospace; }} .run-name {{ fill:{TEXT}; color:{TEXT}; font-size: 14px; }}
 svg .run-detail {{ fill:{DIM}; font-size: 11px; }} .value {{ fill:{HOT}; font-size: 15px; }}

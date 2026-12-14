@@ -5,21 +5,21 @@ const PALETTE = "lime"; // "lime", "green" or "amber"
 
 const PALETTES = {
   lime: {
-    background: "#050a02",
-    line: "#b6ff3c",       // town, stalls, HUD frames
-    lineDim: "#3b5a12",    // ground grid, ghost parts
-    text: "#c4ff5a",
-    textDim: "#7a9e32",
-    good: "#b6ff3c",       // solid lines
+    background: "#041a02",
+    line: "#8fd23a",       // town, stalls, HUD frames
+    lineDim: "#2f6a0a",    // ground grid, ghost parts
+    text: "#9cdc3a",
+    textDim: "#5c9a28",
+    good: "#8fd23a",       // solid lines
     worn: "#fff27a",       // dashed lines
     broken: "#ff3b3b",     // flickering red lines
-    you: "#b6ff3c",        // your tank in battle
+    you: "#8fd23a",        // your tank in battle
     bot: "#ff8a3b",        // the bot tank
     shot: "#ffffff",
     alert: "#ff3b3b",
     explain: "#8fe9ff",
-    panel: "rgba(8, 18, 2, 0.84)",
-    glow: "rgba(182, 255, 60, 0.45)", // text glow in the HUD
+    panel: "rgba(5, 34, 3, 0.86)",
+    glow: "rgba(120, 210, 30, 0.45)", // text glow in the HUD
   },
   green: {
     background: "#000000",

@@ -198,7 +198,7 @@ def test_general_skills_show_each_scored_run_against_the_first_run(tmp_path):
 
     assert rows == ["before", "after"]
     assert '75.0 <span style="color:#ff3b3b">-5.0</span>' in skills
-    assert '85.0 <span style="color:#b6ff3c">+5.0</span>' in skills
+    assert '85.0 <span style="color:#8fd23a">+5.0</span>' in skills
 
 
 def test_the_pick_comes_first_with_its_game_and_skill_numbers(tmp_path):
