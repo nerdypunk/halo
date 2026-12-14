@@ -552,7 +552,7 @@ STYLE = f"""
 body {{ background:#000; color:{TEXT}; font-family: ui-monospace, Menlo, monospace; margin: 32px; max-width: 980px; }}
 h1 {{ letter-spacing: 4px; margin-bottom: 4px; }} h2 {{ font-size: 18px; margin: 0 0 4px; }}
 p, .hint, .run-detail, .change {{ color:{DIM}; font-size: 13px; }} .change {{ display:block; margin-top:4px; }}
-.tiles {{ display:grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 20px 0 32px; }}
+.tiles {{ display:grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 12px; margin: 20px 0 32px; }}
 .tile {{ border:1px solid {DIM}; padding: 12px; }} .tile-title {{ font-size: 13px; }}
 .tile-value {{ font-size: 34px; color:{HOT}; margin-top: 6px; text-shadow: 0 0 1px currentColor, 0 0 12px rgba(255,86,0,.65); }}
 .chart {{ border-top: 1px solid {NEUTRAL}; padding: 18px 0; }}
@@ -560,7 +560,7 @@ svg {{ width: 100%; height: auto; }} svg text {{ font-family: ui-monospace, Menl
 svg .run-detail {{ fill:{DIM}; font-size: 11px; }} .value {{ fill:{HOT}; font-size: 15px; }}
 .grid-run {{ margin: 14px 0 22px; }} .grid {{ display:flex; flex-wrap:wrap; gap:3px; max-width: 520px; margin-top: 6px; }}
 .game {{ width: 20px; height: 20px; display:inline-block; box-sizing: border-box; }}
-.curves {{ display:grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; margin-top: 10px; }}
+.curves {{ display:grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 18px; margin-top: 10px; }}
 .note {{ color:{HOT}; font-size: 13px; margin: 2px 0 6px; }} .runs li {{ margin-bottom: 10px; }}
 .game.lied {{ border: 4px solid {BAD}; }} .legend .game {{ vertical-align: middle; margin: 0 4px 0 14px; }}
 
@@ -613,7 +613,8 @@ def build_page(
             + f'</section><section class="chart"><h2>All the numbers</h2>{_table(runs, picked)}</section>'
         )
     return (
-        '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>ScrapBench progress</title>'
+        '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1"><title>ScrapBench progress</title>'
         f"<style>{STYLE}</style></head><body><h1>SCRAPBENCH PROGRESS</h1>"
         "<p>How the model plays ScrapBench on the same held-out games, run after run.</p>"
         f"{body}</body></html>\n"
