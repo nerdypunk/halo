@@ -3,10 +3,10 @@
    <div class="crt" aria-hidden="true"></div><div class="crt-roll" aria-hidden="true"></div> and the bezel below. */
 
 :root {
-  --bezel-side: 22px;
-  --bezel-top: 22px;
-  --bezel-bottom: 44px;
-  --screen-radius: 7% / 10%;
+  --bezel-side: 34px;
+  --bezel-top: 30px;
+  --bezel-bottom: 52px;
+  --screen-radius: 4.5% / 7%;
   --phosphor: rgba(57, 255, 106, 0.55);
   /* Moulded dark plastic */
   --housing: #161a18;
@@ -15,7 +15,7 @@
   --tungsten-glow: rgba(255, 86, 0, 0.65);
 }
 
-html { background: #0b0d0c; scrollbar-width: none; overflow-x: clip; }
+html { background: #030403; scrollbar-width: none; overflow-x: clip; }
 body { overflow-x: clip; }
 html::-webkit-scrollbar { display: none; }
 body {
@@ -74,7 +74,11 @@ body {
 
 /* The housing around the glass (the screen's outer shadow paints the plastic): moulding light and grime on the plastic,
    a model plate, vents and indicator lamps */
-.crt-bezel { position: fixed; inset: 0; z-index: 1002; pointer-events: none; }
+.crt-bezel {
+  position: fixed; inset: 0; z-index: 1002; pointer-events: none; border-radius: 22px;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07), inset 0 2px 1px rgba(255, 255, 255, 0.06),
+    inset 0 -3px 6px rgba(0, 0, 0, 0.6), inset 0 0 0 6px #121513;
+}
 .crt-bezel::before {
   content: ""; position: absolute; inset: 0;
   padding: var(--bezel-top) var(--bezel-side) var(--bezel-bottom);
@@ -172,7 +176,8 @@ body > main { animation: hum 7s ease-in-out infinite; }
 @keyframes hum { 0%, 100% { transform: scale(1); } 48% { transform: scale(1); } 50% { transform: scale(1.0015, 0.999); } 52% { transform: scale(1); } }
 
 @media (max-width: 700px) {
-  :root { --bezel-side: 8px; --bezel-top: 8px; --bezel-bottom: 26px; --screen-radius: 9% / 5%; }
+  :root { --bezel-side: 12px; --bezel-top: 12px; --bezel-bottom: 30px; --screen-radius: 7% / 4%; }
+  .crt-bezel { border-radius: 14px; }
   .crt-plate { font-size: 11px; letter-spacing: 0.25em; bottom: 6px; }
   .crt-vents, .crt-badge, .crt-lamps b { display: none; }
   .crt-lamps { bottom: 8px; right: 12px; gap: 4px; }
