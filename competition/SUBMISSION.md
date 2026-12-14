@@ -7,7 +7,7 @@ update this file in the same commit as the manifest, and state no number here th
 
 - Track: ft-hf
 - Model: Qwen/Qwen3-4B-Instruct-2507
-- Best-use tracks: modal
+- Best-use tracks: modal, lovable
 - Team lead: @nerdypunk
 - Branch of the public fork that holds the final code: work
 
