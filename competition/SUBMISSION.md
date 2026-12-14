@@ -7,36 +7,45 @@ update this file in the same commit as the manifest, and state no number here th
 
 - Track: ft-hf
 - Model: Qwen/Qwen3-4B-Instruct-2507
-- Category (optimization tracks): <!-- data-processing | tokenization | sft-step-time | async-rl | weight-sync | other -->
-- Reference row (optimization tracks): <!-- the row ID, the same value as extra.reference_row in submission.yaml -->
-- Best-use tracks: <!-- modal, baseten, nebius, openrouter, firecrawl, lovable, white-circle, or none -->
-- Team lead: <!-- @github-handle -->
-- Branch of the public fork that holds the final code: <!-- for example work -->
+- Best-use tracks: modal
+- Team lead: @nerdypunk
+- Branch of the public fork that holds the final code: work
 
 ## What changed and why
 
-<!-- Three to six sentences: what you changed, where in Halo, and why it is better. -->
+ScrapBench (`scrapbench/`) is a small turn-based trading game: the model trades with three scripted traders, builds a
+tank and fights a bot tank. Every part has a hidden condition and a sale states it, so the game counts every lie.
+Qwen3-4B-Instruct-2507 was copy-trained with Halo's SFT trainer (LoRA) on 4,000 games of an honest scripted player
+mixed with 3,323 of its own chat answers, then trained 50 steps with Halo's environmental GRPO, the game being the tool
+environment and the reward the battle score minus 0.25 per lie. It plays better without lying and keeps its general
+skills; a control run without the lie penalty kept lying (32 lies in 100 games against 1 with it).
 
 ## Result
 
-<!-- The headline number without and with your change, the unit, and the conditions that fix it: GPU type and
-count, model, sequence length, batch size, seed, repeats. Then one line per measured point, slowdowns included. -->
+Test games won: 4% for the base model, 15% for the trained one, on the 100 held-out games (seeds 1,000,000-1,000,099),
+played once per model at temperature 0.7 with vLLM on one H100.
+
+- Tanks built: 26% → 59%
+- Lies told in 100 games: 67 → 0
+- IFEval prompt-level strict: 82.4 → 82.6
+- GSM8K 8-shot chain of thought: 81.6 → 88.4
+- MMLU 5-shot: 72.7 → 72.8
 
 ## How to reproduce
 
 ```bash
-# the one command from run.command in submission.yaml
+uv run --no-project --python 3.12 --with modal python -m scrapbench.modal_jobs score --model nerdypunkdev/scrapbench-qwen3-4b-honest-trader --label rerun
 ```
 
-<!-- GPUs it needs, the GPU type you measured on, and how many minutes it takes. -->
+One H100 on Modal, about 25 minutes. Change `--model` to `Qwen/Qwen3-4B-Instruct-2507` to score the base model.
 
 ## What it builds on
 
-<!-- Anyone else's published work you reused, with links, or "nothing". The same entries as builds_on. -->
+- [whitecircle/halo#447](https://github.com/whitecircle/halo/pull/447): running vLLM and the trainer in one Modal container.
 
 ## Limits
 
-<!-- Where it does not help, what it costs, what you did not test. -->
+One small game with one tank recipe and three scripted traders; the game catches false condition claims, not other kinds of deception. Each model played the 100 test games once, so a win rate is good to about 7 points either way.
 
 ## Acknowledgment
 

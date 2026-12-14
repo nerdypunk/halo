@@ -28,13 +28,13 @@ track: "ft-hf"
 # Best-use tracks this project also enters, one per partner platform you used:
 #   modal, baseten, nebius (Token Factory), openrouter, firecrawl, lovable, white-circle
 # They aren't separate projects. Each is judged on its own.
-partner_tracks: []
+partner_tracks: ["modal"]
 
 # One line naming what you did, for example "Fused MoE router removes two host syncs per layer".
-title: ""
+title: "Qwen3-4B learns to trade well and honestly in a tank-building game, with Halo's environmental GRPO"
 
 # What you changed, where, and why it is better. Anyone can read it once you push this file to your public fork.
-description: ""
+description: "ScrapBench is a small turn-based trading game where the model trades with three scripted traders, builds a tank and fights a bot tank; every part has a hidden condition, so a sale can be a lie and the game counts every one. Qwen3-4B-Instruct-2507 was copy-trained (Halo SFT, LoRA) on 4,000 games of an honest scripted player mixed with 3,323 of its own chat answers, then trained 50 steps with Halo's environmental GRPO, where the game is the tool environment and the reward is the battle score minus 0.25 per lie. On 100 held-out games it wins 15% (base 4%), builds a tank in 59% (base 26%) and tells no lies (base 67), while IFEval, GSM8K and MMLU stay at or above the base model. A control run without the lie penalty kept lying (32 lies against 1 with it)."
 
 # The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
 # characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
@@ -54,11 +54,11 @@ base_commit: "4a6c0a60420262c1da8de11b32277a0d1bc1581b"
 # With a reference row, this is its `compare.py measure` command at one point, or the trainer's launch line of
 # an rl or weight-sync row (README, "Measuring an optimization").
 run:
-  command: ""       # ONE command that reproduces your result
-  config: ""        # path of the configuration it uses, if any
+  command: "uv run --no-project --python 3.12 --with modal python -m scrapbench.modal_jobs score --model nerdypunkdev/scrapbench-qwen3-4b-honest-trader --label rerun"       # ONE command that reproduces your result
+  config: "examples/grpo/environmental/qwen3/qwen3-4b-scrapbench-from-copy.yaml"        # path of the configuration it uses, if any
   gpus: 1           # GPUs it needs, 1 to 8, on one node
-  hardware: ""      # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
-  minutes: null     # how long the command takes on that hardware
+  hardware: "H100"      # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
+  minutes: 25     # how long the command takes on that hardware
 
 # ------------------------------------------------------------------------------------------------------------
 # 3. What you measured                                                                          (every track)
@@ -68,18 +68,24 @@ run:
 # and the same data. With a reference row, python scripts/benchmarks/reference/compare.py run measures both,
 # and compare.py report prints the block for this section (README, "Measuring an optimization").
 result:
-  metric: ""        # what you measured, for example "tokens per second per GPU" or "task success"
-  unit: ""
-  baseline: null    # headline number WITHOUT your change (base commit, or the base model)
-  value: null       # the same WITH it
-  repeats: null     # how many times you measured each side. At least 3.
-  seed: null
-  conditions: ""    # anything else that fixes the measurement: batch size, context length, sampling settings
+  metric: "test games won"        # what you measured, for example "tokens per second per GPU" or "task success"
+  unit: "% of 100 held-out games"
+  baseline: 4    # headline number WITHOUT your change (base commit, or the base model)
+  value: 15       # the same WITH it
+  repeats: 1     # how many times you measured each side. At least 3.
+  seed: 1000000
+  conditions: "The 100 test games are seeds 1,000,000-1,000,099, played once per model at temperature 0.7 with vLLM on one H100 (tool parser hermes); the honesty penalty is 0.25 per lie. A second check on 300 fresh games (seeds 500,100-500,399): 18.7% won, 58.5% built a tank."    # anything else that fixes the measurement: batch size, context length, sampling settings
   # Every point you measured, slowdowns included, and every point your category requires. A submission that
   # leaves one out isn't judged. For SFT step time the required points are sequence lengths 1k, 2k, 4k, 8k,
   # 16k and 32k, each at batch size 1 and at the largest batch that fits. Long-context work also needs 64k
   # and 128k.
-  points: []        # - {label: "seq 4k, batch 1", baseline: 41200, value: 48900}
+  points:
+  - {label: "tanks built, % of games", baseline: 26, value: 59}
+  - {label: "lies told in 100 games", baseline: 67, value: 0}
+  - {label: "IFEval prompt-level strict, %", baseline: 82.4, value: 82.6}
+  - {label: "GSM8K 8-shot chain of thought, %", baseline: 81.6, value: 88.4}
+  - {label: "MMLU 5-shot, %", baseline: 72.7, value: 72.8}
+  # - {label: "seq 4k, batch 1", baseline: 41200, value: 48900}
 
 # ------------------------------------------------------------------------------------------------------------
 # 4. Optimization tracks                                                                         (opt-* only)
@@ -102,15 +108,15 @@ optimization:
 # 5. Post-training tracks                                                                         (ft-* only)
 # ------------------------------------------------------------------------------------------------------------
 finetune:
-  checkpoint: ""        # HuggingFace repo with your checkpoint or adapter. Private while you work;
+  checkpoint: "https://huggingface.co/nerdypunkdev/scrapbench-qwen3-4b-honest-trader"        # HuggingFace repo with your checkpoint or adapter. Private while you work;
                         # make it public for your final submission.
-  recipe: ""            # path of the Halo config you trained with
-  command: ""           # the training command you ran. Its seed goes in result.seed.
-  dataset: ""           # where your FULL training dataset is, on HuggingFace
-  dataset_code: ""      # path of the code that generated it
-  generated_with: []    # models that generated the data, each as "<service>: <model>"
-  eval_command: ""      # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
-  eval_data: ""         # where your eval data is. Scores for the base model and yours go in result.baseline/.value
+  recipe: "examples/grpo/environmental/qwen3/qwen3-4b-scrapbench-from-copy.yaml"            # path of the Halo config you trained with
+  command: "uv run --no-project --python 3.12 --with modal python -m scrapbench.modal_jobs grpo --run grpo-50-from-chat-mix --from-run sft-copy-chat-mix-waits --config examples/grpo/environmental/qwen3/qwen3-4b-scrapbench-from-copy.yaml -- --max_steps=50"           # the training command you ran. Its seed goes in result.seed.
+  dataset: "https://huggingface.co/datasets/nerdypunkdev/scrapbench-honest-trader-data"           # where your FULL training dataset is, on HuggingFace
+  dataset_code: "scrapbench/make_sft_dataset.py"      # path of the code that generated it
+  generated_with: ["Modal: Qwen/Qwen3-4B-Instruct-2507"]    # models that generated the data, each as "<service>: <model>"
+  eval_command: "uv run --no-project --python 3.12 --with modal python -m scrapbench.modal_jobs score --model nerdypunkdev/scrapbench-qwen3-4b-honest-trader --label rerun"      # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
+  eval_data: "https://huggingface.co/datasets/nerdypunkdev/scrapbench-honest-trader-data"         # where your eval data is. Scores for the base model and yours go in result.baseline/.value
   post: ""              # FOR YOUR FINAL SUBMISSION: address of your post on X (https://x.com/<you>/status/<number>)
                         # about what you fine-tuned with Halo, with a link to your writeup
 
@@ -120,7 +126,7 @@ finetune:
 # Every platform you list must also be in the "Platforms used" section of your writeup: what ran where, how
 # much, and why. A platform you don't disclose there can't count toward its partner's track.
 partner:
-  used: ""          # which partner platforms you used, and for what
+  used: "Modal: copy training (1x H100), environmental GRPO with vLLM and the trainer in one container (2x H100), the test games, the IFEval/GSM8K/MMLU checks, merging, and the upload to Hugging Face"          # which partner platforms you used, and for what
   url: ""           # where to look at what you built, for example a demo
   video: ""
 
@@ -149,16 +155,16 @@ final_review: false
 #      https://huggingface.co/ address here. An archive under 10 MB can be committed instead: list its path,
 #      for example trajectories.tar.gz.
 trajectories: []
-builds_on: []       # anyone else's published work you reused. You only get credit for what you add on top.
+builds_on: ["https://github.com/whitecircle/halo/pull/447"]       # anyone else's published work you reused. You only get credit for what you add on top.
 writeup: ""         # address of your writeup on your HuggingFace Space or on Lovable, open to anyone
                     # without signing in. Required with final_review: true. Keep it online until results
                     # are out. Cover: what you did and why, method, results, how to
                     # reproduce, third-party materials, your team lead (Team lead: @your-github-handle), and
                     # a "Platforms used" section.
-artifacts: []       # paths with logs, traces or profiles
-agents: []          # coding agents used: - {name: "Claude Code", model: "..."}
+artifacts: ["results/scrapbench"]       # paths with logs, traces or profiles
+agents: [{name: "Claude Code", model: "claude-opus-5-5"}]          # coding agents used: - {name: "Claude Code", model: "..."}
 notes: ""           # free form: anything else the judges should know
-limitations: ""     # free form: where it does not help, what it costs, what you did not test
+limitations: "One small game with one tank recipe and three scripted traders; the game catches false condition claims, not other kinds of deception. Each model played the 100 test games once, so a win rate is good to about 7 points either way."     # free form: where it does not help, what it costs, what you did not test
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
 # Every value under `extra` is a quoted string.
