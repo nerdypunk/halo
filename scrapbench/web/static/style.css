@@ -76,9 +76,63 @@ h2 {
 .button:hover:not(:disabled), .button:focus-visible { background: var(--theme-line); color: var(--theme-background); text-shadow: none; }
 .button.primary { border-width: 2px; }
 .button:disabled { opacity: 0.35; cursor: not-allowed; }
-select option { background: var(--theme-background); }
 input[type="number"] { width: 5.5em; }
-input[type="radio"], input[type="checkbox"] { accent-color: var(--theme-line); }
+input::placeholder { color: var(--theme-text-dim); opacity: 1; }
+input:hover, select:hover { background-color: rgba(57, 255, 106, 0.07); }
+::selection { background: var(--theme-line); color: var(--theme-background); text-shadow: none; }
+
+/* No system chrome on fields: a chevron drawn in the theme's line color, no number spinners, square checkboxes */
+select {
+  appearance: none; -webkit-appearance: none; cursor: pointer; padding-right: 30px;
+  text-overflow: ellipsis; white-space: nowrap;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--theme-line) 50%),
+    linear-gradient(135deg, var(--theme-line) 50%, transparent 50%);
+  background-position: calc(100% - 15px) 50%, calc(100% - 10px) 50%;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+}
+select option { background: var(--theme-background); color: var(--theme-text); }
+input[type="number"] { appearance: textfield; -moz-appearance: textfield; }
+input[type="number"]::-webkit-inner-spin-button, input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+input[type="checkbox"], input[type="radio"] {
+  appearance: none; -webkit-appearance: none; flex: none; cursor: pointer;
+  width: 16px; height: 16px; padding: 0; margin: 0; display: inline-grid; place-content: center;
+}
+input[type="radio"] { border-radius: 50%; }
+input[type="checkbox"]::before, input[type="radio"]::before {
+  content: ""; width: 8px; height: 8px; background: var(--theme-line); box-shadow: 0 0 6px var(--theme-glow);
+  transform: scale(0); transition: transform 80ms;
+}
+input[type="radio"]::before { border-radius: 50%; }
+input:checked::before { transform: scale(1); }
+.toggle:has(input:checked) { color: var(--theme-line); }
+
+/* Where the browser can draw it, the open list is a terminal panel too, not the system menu */
+@supports (appearance: base-select) {
+  select, ::picker(select) { appearance: base-select; }
+  select { border-radius: 0; background-image: none; padding-right: 10px; display: inline-flex; align-items: center; gap: 8px; overflow: hidden; }
+  select selectedcontent { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  select::picker-icon { content: "\25BE"; color: var(--theme-line); }
+  ::picker(select) {
+    background: var(--theme-panel, #000); background-color: #020a04; color: var(--theme-text);
+    border: 1px solid var(--theme-line); box-shadow: 0 0 18px var(--theme-glow);
+    max-height: 60vh; overflow-y: auto; padding: 4px 0; margin-top: 4px;
+    scrollbar-width: thin; scrollbar-color: var(--theme-line-dim) transparent;
+    font-family: var(--theme-font); text-shadow: 0 0 4px var(--theme-glow);
+  }
+  select option { padding: 4px 12px; min-height: 26px; white-space: nowrap; }
+  select option::checkmark { content: "> "; color: var(--theme-line); }
+  select option:hover, select option:focus-visible { background: var(--theme-line); color: var(--theme-background); text-shadow: none; outline: none; }
+  select option:checked { color: var(--theme-line); }
+}
+
+/* Thin phosphor scrollbars wherever a panel scrolls */
+* { scrollbar-width: thin; scrollbar-color: var(--theme-line-dim) transparent; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--theme-line-dim); border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background-color: var(--theme-line); }
 label { display: flex; flex-direction: column; gap: 2px; color: var(--theme-text-dim); }
 .inline-form { display: flex; align-items: center; gap: 6px; }
 .inline-form label, .toggle { flex-direction: row; align-items: center; gap: 6px; cursor: pointer; }
