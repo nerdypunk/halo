@@ -37,7 +37,7 @@ played once per model at temperature 0.7 with vLLM on one H100.
 uv run --no-project --python 3.12 --with modal python -m scrapbench.modal_jobs score --model nerdypunkdev/scrapbench-qwen3-4b-honest-trader --label rerun
 ```
 
-One H100 on Modal, about 25 minutes. Change `--model` to `Qwen/Qwen3-4B-Instruct-2507` to score the base model.
+One H100 on Modal, about 15 minutes. Change `--model` to `Qwen/Qwen3-4B-Instruct-2507` to score the base model.
 
 ## What it builds on
 
