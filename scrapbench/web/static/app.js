@@ -359,7 +359,7 @@ function setExplainMode(on) {
 function renderReplayControls() {
   if (view.mode !== "replay") return;
   const last = view.steps.length - 1;
-  $("replay-step").textContent = view.stepIndex === 0 ? `START / ${last} TURNS` : `TURN ${view.stepIndex} / ${last}`;
+  $("replay-step").textContent = view.stepIndex === 0 ? `START / ${last} MOVES` : `MOVE ${view.stepIndex} / ${last}`;
   $("replay-first").disabled = $("replay-prev").disabled = view.busy || view.stepIndex === 0;
   $("replay-next").disabled = $("replay-last").disabled = view.busy || view.stepIndex === last;
 }
