@@ -57,8 +57,16 @@ function store(key, value) {
 
 // ---------- Server calls ----------
 
+// A static copy of the page (scrapbench.web.export) has no server: it replays saved games from files beside the page.
+const STATIC_SITE = document.documentElement.dataset.site === "static";
+document.body.classList.toggle("static-site", STATIC_SITE);
+
+function staticPath(path) {
+  return path === "/api/logs" ? "api/logs/index.json" : path.slice(1);
+}
+
 async function api(path, options = {}) {
-  const response = await fetch(path, {
+  const response = await fetch(STATIC_SITE ? staticPath(path) : path, {
     headers: { "Content-Type": "application/json" },
     ...options,
     body: options.body ? JSON.stringify(options.body) : undefined,
@@ -136,6 +144,7 @@ async function sendMove(move) {
 }
 
 async function offerContinue() {
+  if (STATIC_SITE) return;
   const id = stored("scrapbench.game");
   $("continue-box").hidden = true;
   if (!id) return;

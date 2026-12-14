@@ -222,6 +222,10 @@ body:not(.explaining) .log-explain { display: none; }
 .rules summary { cursor: pointer; }
 .rules pre { font: inherit; font-size: 0.85em; white-space: pre-wrap; max-height: 60vh; overflow: auto; }
 
+/* A static copy only replays: nothing that starts, continues or makes a move */
+body.static-site #new-game, body.static-site #continue-picked, body.static-site .play-only,
+body.static-site a[href="/runs"] { display: none; }
+
 /* Hidden while replaying: everything that makes a move */
 body.replaying .play-only { display: none; }
 
