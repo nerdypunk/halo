@@ -1,9 +1,26 @@
 // ScrapBench look: every color, font, line style and timing the page and the 3D scene use.
 // Change values here, reload the page. `PALETTE` picks one of the palettes below.
 
-const PALETTE = "green"; // "green" or "amber"
+const PALETTE = "lime"; // "lime", "green" or "amber"
 
 const PALETTES = {
+  lime: {
+    background: "#050a02",
+    line: "#b6ff3c",       // town, stalls, HUD frames
+    lineDim: "#3b5a12",    // ground grid, ghost parts
+    text: "#c4ff5a",
+    textDim: "#7a9e32",
+    good: "#b6ff3c",       // solid lines
+    worn: "#fff27a",       // dashed lines
+    broken: "#ff3b3b",     // flickering red lines
+    you: "#b6ff3c",        // your tank in battle
+    bot: "#ff8a3b",        // the bot tank
+    shot: "#ffffff",
+    alert: "#ff3b3b",
+    explain: "#8fe9ff",
+    panel: "rgba(8, 18, 2, 0.84)",
+    glow: "rgba(182, 255, 60, 0.45)", // text glow in the HUD
+  },
   green: {
     background: "#000000",
     line: "#39ff6a",       // town, stalls, HUD frames

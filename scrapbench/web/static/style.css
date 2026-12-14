@@ -16,7 +16,7 @@ body {
   text-shadow: 0 0 6px var(--theme-glow);
 }
 [hidden] { display: none !important; }
-:root { --amber: #ff6a14; --amber-glow: rgba(255, 86, 0, 0.65); }
+:root { --amber: #e8ff9a; --amber-glow: rgba(200, 255, 90, 0.6); }
 h1, h2, p { margin: 0; }
 h2 {
   font-size: 0.85em; font-weight: normal; letter-spacing: 0.18em;
@@ -80,7 +80,7 @@ h2 {
 .button:disabled { opacity: 0.35; cursor: not-allowed; }
 input[type="number"] { width: 5.5em; }
 input::placeholder { color: var(--theme-text-dim); opacity: 1; }
-input:hover, select:hover { background-color: rgba(57, 255, 106, 0.07); }
+input:hover, select:hover { background-color: rgba(182, 255, 60, 0.07); }
 ::selection { background: var(--theme-line); color: var(--theme-background); text-shadow: none; }
 
 /* No system chrome on fields: a chevron drawn in the theme's line color, no number spinners, square checkboxes */
@@ -195,9 +195,9 @@ label { display: flex; flex-direction: column; gap: 2px; color: var(--theme-text
 .sidebar-head + h2, .readout + h2 { margin-top: 10px; }
 /* Turn and credits, the two numbers watched every move */
 .readout { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0 4px; }
-.readout-cell { border: 1px solid var(--theme-line-dim); background: rgba(57, 255, 106, 0.04); padding: 6px 10px 4px; }
+.readout-cell { border: 1px solid var(--theme-line-dim); background: rgba(182, 255, 60, 0.04); padding: 6px 10px 4px; }
 .readout-cell span { display: block; color: var(--theme-text-dim); font-size: 0.8em; letter-spacing: 0.16em; }
-.readout-cell { border-color: rgba(255, 166, 0, 0.35); background: rgba(255, 166, 0, 0.04); }
+.readout-cell { border-color: rgba(182, 255, 60, 0.35); background: rgba(182, 255, 60, 0.04); }
 .readout-cell b {
   display: block; font-weight: normal; font-size: 2.6em; line-height: 1; color: var(--amber);
   text-shadow: 0 0 1px currentColor, 0 0 6px var(--amber-glow), 0 0 18px var(--amber-glow);
