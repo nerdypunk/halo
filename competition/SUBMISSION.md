@@ -34,10 +34,10 @@ played once per model at temperature 0.7 with vLLM on one H100.
 ## How to reproduce
 
 ```bash
-uv run --no-project --python 3.12 --with modal python -m scrapbench.modal_jobs score --model nerdypunkdev/scrapbench-qwen3-4b-honest-trader --label rerun
+docker run --rm --gpus all --ipc=host -v $PWD:/workspace -w /workspace --entrypoint bash public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0 scrapbench/score_on_gpu.sh nerdypunkdev/scrapbench-qwen3-4b-honest-trader
 ```
 
-One H100 on Modal, about 15 minutes. Change `--model` to `Qwen/Qwen3-4B-Instruct-2507` to score the base model.
+Run from the repository root on a machine with one GPU and Docker: it serves the model with Halo's public vLLM image and plays the 100 test games, about 15 minutes on one H100. Put `Qwen/Qwen3-4B-Instruct-2507` in place of the model to score the base model. Without a GPU, `uv run --no-project --python 3.12 --with modal python -m scrapbench.modal_jobs score --model <model> --label <name>` runs the same script on Modal.
 
 ## What it builds on
 

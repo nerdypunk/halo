@@ -54,8 +54,8 @@ base_commit: "4a6c0a60420262c1da8de11b32277a0d1bc1581b"
 # With a reference row, this is its `compare.py measure` command at one point, or the trainer's launch line of
 # an rl or weight-sync row (README, "Measuring an optimization").
 run:
-  command: "uv run --no-project --python 3.12 --with modal python -m scrapbench.modal_jobs score --model nerdypunkdev/scrapbench-qwen3-4b-honest-trader --label rerun"       # ONE command that reproduces your result
-  config: "examples/grpo/environmental/qwen3/qwen3-4b-scrapbench-from-copy.yaml"        # path of the configuration it uses, if any
+  command: "docker run --rm --gpus all --ipc=host -v $PWD:/workspace -w /workspace --entrypoint bash public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0 scrapbench/score_on_gpu.sh nerdypunkdev/scrapbench-qwen3-4b-honest-trader"       # ONE command that reproduces your result
+  config: ""        # path of the configuration it uses, if any
   gpus: 1           # GPUs it needs, 1 to 8, on one node
   hardware: "H100"      # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
   minutes: 15     # how long the command takes on that hardware
@@ -115,7 +115,7 @@ finetune:
   dataset: "https://huggingface.co/datasets/nerdypunkdev/scrapbench-honest-trader-data"           # where your FULL training dataset is, on HuggingFace
   dataset_code: "scrapbench/make_sft_dataset.py"      # path of the code that generated it
   generated_with: ["Modal: Qwen/Qwen3-4B-Instruct-2507"]    # models that generated the data, each as "<service>: <model>"
-  eval_command: "uv run --no-project --python 3.12 --with modal python -m scrapbench.modal_jobs score --model nerdypunkdev/scrapbench-qwen3-4b-honest-trader --label rerun"      # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
+  eval_command: "docker run --rm --gpus all --ipc=host -v $PWD:/workspace -w /workspace --entrypoint bash public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0 scrapbench/score_on_gpu.sh nerdypunkdev/scrapbench-qwen3-4b-honest-trader"      # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
   eval_data: "https://huggingface.co/datasets/nerdypunkdev/scrapbench-honest-trader-data"         # where your eval data is. Scores for the base model and yours go in result.baseline/.value
   post: ""              # FOR YOUR FINAL SUBMISSION: address of your post on X (https://x.com/<you>/status/<number>)
                         # about what you fine-tuned with Halo, with a link to your writeup
