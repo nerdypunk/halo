@@ -67,12 +67,6 @@ export const THEME = {
     threshold: 0.05,
   },
 
-  scanlines: {
-    opacity: 0.18,           // 0 turns them off
-    spacingPx: 3,
-    flicker: 0.03,           // whole-screen brightness wobble
-  },
-
   timing: {
     flySeconds: 0.9,         // an item crossing the town
     shotSeconds: 0.25,       // one battle shot crossing the arena

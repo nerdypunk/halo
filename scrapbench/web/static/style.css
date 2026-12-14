@@ -39,13 +39,6 @@ h2 {
 }
 
 /* Scanlines and a faint whole-screen flicker, above everything, never catching clicks. */
-.scanlines {
-  position: fixed; inset: 0; z-index: 50; pointer-events: none;
-  background: repeating-linear-gradient(to bottom, rgba(0, 0, 0, var(--theme-scan-opacity)) 0,
-    rgba(0, 0, 0, var(--theme-scan-opacity)) 1px, transparent 1px, transparent var(--theme-scan-spacing));
-  animation: flicker 0.12s infinite alternate;
-}
-@keyframes flicker { from { opacity: 1; } to { opacity: calc(1 - var(--theme-flicker)); } }
 
 /* Labels drawn in the scene */
 .scene-label { font-family: var(--theme-font); font-size: var(--theme-label-size); color: var(--theme-text); white-space: nowrap; }
@@ -138,7 +131,15 @@ label { display: flex; flex-direction: column; gap: 2px; color: var(--theme-text
   display: flex; justify-content: space-between; align-items: center;
   color: var(--theme-line); font-size: 1.1em; letter-spacing: 0.12em;
 }
-.sidebar-head + h2 { margin-top: 10px; }
+.sidebar-head + h2, .readout + h2 { margin-top: 10px; }
+/* Turn and credits, the two numbers watched every move */
+.readout { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0 4px; }
+.readout-cell { border: 1px solid var(--theme-line-dim); background: rgba(57, 255, 106, 0.04); padding: 6px 10px 4px; }
+.readout-cell span { display: block; color: var(--theme-text-dim); font-size: 0.8em; letter-spacing: 0.16em; }
+.readout-cell b {
+  display: block; font-weight: normal; font-size: 2.6em; line-height: 1; color: var(--theme-line);
+  text-shadow: 0 0 6px var(--theme-glow), 0 0 18px var(--theme-glow);
+}
 .fold, .rail {
   font: inherit; color: var(--theme-text-dim); background: transparent; border: 1px solid transparent;
   cursor: pointer; text-shadow: inherit;

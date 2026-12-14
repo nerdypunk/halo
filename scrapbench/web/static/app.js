@@ -25,9 +25,6 @@ function applyTheme() {
   root.setProperty("--theme-font", THEME.fonts.hud);
   root.setProperty("--theme-font-size", THEME.fonts.hudSize);
   root.setProperty("--theme-label-size", THEME.fonts.labelSize);
-  root.setProperty("--theme-scan-opacity", THEME.scanlines.opacity);
-  root.setProperty("--theme-scan-spacing", `${THEME.scanlines.spacingPx}px`);
-  root.setProperty("--theme-flicker", THEME.scanlines.flicker);
   const font = document.createElement("link");
   font.rel = "stylesheet";
   font.href = THEME.fonts.url;

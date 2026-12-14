@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ScrapBench</title>
   <link rel="stylesheet" href="static/style.css">
+  <link rel="stylesheet" href="static/crt.css">
   <script type="importmap">
     {
       "imports": {
@@ -15,13 +16,12 @@
   </script>
 </head>
 <body>
-  <div class="scanlines" aria-hidden="true"></div>
+  <div class="crt" aria-hidden="true"></div>
+  <div class="crt-roll" aria-hidden="true"></div>
 
   <header class="topbar">
     <h1 class="brand">SCRAPBENCH</h1>
     <div id="status" class="status" hidden>
-      <span class="stat">TURN <b id="turn"></b></span>
-      <span class="stat">CREDITS <b id="credits"></b></span>
       <span class="stat">SEED <b id="seed-shown"></b></span>
       <span id="mode" class="mode"></span>
     </div>
@@ -45,6 +45,10 @@
       <button class="rail" type="button" data-fold="left" aria-label="Show your items">ITEMS &rsaquo;</button>
       <div class="sidebar-body">
         <div class="sidebar-head"><span>&gt; YOUR YARD</span><button class="fold" type="button" data-fold="left" aria-label="Hide this panel">&lsaquo;</button></div>
+      <div class="readout">
+        <div class="readout-cell"><span>TURN</span><b id="turn"></b></div>
+        <div class="readout-cell"><span>CREDITS</span><b id="credits"></b></div>
+      </div>
       <h2>ITEMS</h2>
       <ul id="inventory" class="inventory"></ul>
 

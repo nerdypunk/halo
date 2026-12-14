@@ -1,0 +1,47 @@
+/* The CRT screen every ScrapBench page sits behind: phosphor glow, scanlines, a shadow mask, a rolling refresh band,
+   grain, a curved dark bezel and a faint glass glare. Add it with <div class="crt" aria-hidden="true"></div>. */
+
+body { text-shadow: 0 0 1px currentColor, 0 0 6px rgba(57, 255, 106, 0.35); }
+
+.crt {
+  position: fixed; inset: 0; z-index: 1000; pointer-events: none;
+  border-radius: 26px;
+  box-shadow: 0 0 0 200px #000, inset 0 0 0 2px rgba(0, 0, 0, 0.9), inset 0 0 90px 28px rgba(0, 0, 0, 0.85);
+  animation: crt-flicker 0.11s infinite alternate;
+}
+/* Scanlines over a red-green-blue shadow mask */
+.crt::before {
+  content: ""; position: absolute; inset: 0; border-radius: inherit;
+  background:
+    repeating-linear-gradient(to bottom, rgba(0, 0, 0, 0.32) 0 1px, transparent 1px 3px),
+    repeating-linear-gradient(to right, rgba(255, 0, 60, 0.035) 0 1px, rgba(0, 255, 90, 0.035) 1px 2px,
+      rgba(0, 120, 255, 0.035) 2px 3px);
+}
+/* Vignette, glass glare and grain */
+.crt::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit;
+  background:
+    radial-gradient(ellipse at 50% 45%, transparent 58%, rgba(0, 0, 0, 0.55) 88%, rgba(0, 0, 0, 0.9) 100%),
+    linear-gradient(125deg, rgba(200, 255, 220, 0.045) 0%, transparent 32%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.09'/%3E%3C/svg%3E");
+  animation: crt-grain 0.4s steps(4) infinite;
+}
+/* The refresh band rolling down the tube */
+.crt-roll {
+  position: fixed; left: 0; right: 0; top: 0; height: 18vh; z-index: 1001; pointer-events: none;
+  background: linear-gradient(to bottom, transparent, rgba(120, 255, 160, 0.05) 50%, transparent);
+  animation: crt-roll 7s linear infinite;
+}
+
+@keyframes crt-flicker { from { opacity: 1; } to { opacity: 0.94; } }
+@keyframes crt-grain {
+  0% { background-position: 0 0, 0 0, 0 0; }
+  25% { background-position: 0 0, 0 0, -40px 25px; }
+  50% { background-position: 0 0, 0 0, 30px -45px; }
+  75% { background-position: 0 0, 0 0, -20px -10px; }
+}
+@keyframes crt-roll { from { transform: translateY(-20vh); } to { transform: translateY(110vh); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .crt, .crt::after, .crt-roll { animation: none; }
+}
